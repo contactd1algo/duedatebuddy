@@ -4,7 +4,13 @@ A persistent AI homework coach for high school students. It pulls in assignments
 
 This is the MVP prototype. Product concept: [Persistent AI Homework Coach: Product Concept](https://claude.ai/artifact/RTHPhyUdx8yZ7eKKxiyvr6).
 
-## Try it in 2 minutes (no keys needed)
+## Try it in your browser (nothing to install)
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/contactd1algo/duedatebuddy?ref=feat/mvp-prototype)
+
+Click the button, then **Create codespace**. Setup takes 2 to 3 minutes the first time; the app then opens in a new tab. Add `/simulator` to the address. Stop the codespace when you're done (github.com/codespaces) to save your free hours.
+
+## Run it locally (no keys needed)
 
 ```bash
 npm install
