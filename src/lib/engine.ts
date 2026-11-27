@@ -1,0 +1,416 @@
+import { applyReply, decide, policyForIntensity, type Action, type Purpose } from "./escalation";
+import { composeMessage, interpretReply, type CoachContext } from "./coach/claude";
+import { CONCERN_REPLY_SUFFIX, CRISIS_REPLY, keywordRisk, maxRisk } from "./coach/safety";
+import { templateFor } from "./coach/templates";
+import { getMessenger } from "./messenger";
+import { planBlocks } from "./planner";
+import { extractFromText, readImage, toItems, type ImageInput } from "./intake/extract";
+import { ingest } from "./intake/sync";
+import * as repo from "./repo";
+import { HOUR, MINUTE, formatLocal, hhmmToMinutes, inWindow, localParts, nextLocalTime, zonedTime } from "./time";
+
+/**
+ * The coach's engine. Two entry points:
+ *   tick(now)            called every minute by cron/worker; drives all nudges
+ *   handleInbound(...)   called by the SMS webhook (or simulator) on a reply
+ */
+
+// ---------------------------------------------------------------- helpers --
+
+function canText(s: repo.Student, now: Date): boolean {
+  if (!s.smsOptInAt || s.smsOptedOutAt) return false;
+  if (s.pausedUntil && s.pausedUntil > now) return false;
+  return true;
+}
+
+async function coachContext(s: repo.Student, f: repo.Family, a: repo.Assignment, b?: repo.Block): Promise<CoachContext> {
+  const recent = (await repo.messagesFor(s.id, 8))
+    .filter((m) => m.audience === "student")
+    .map((m) => ({ direction: m.direction, body: m.body }));
+  return {
+    studentName: s.name,
+    parentName: f.parentName,
+    title: a.title,
+    course: a.course,
+    dueText: formatLocal(a.dueAt, f.timezone),
+    minutes: b ? Math.round((b.endAt.getTime() - b.startAt.getTime()) / MINUTE) : a.estMinutes,
+    coachStyle: s.coachStyle,
+    recent,
+  };
+}
+
+async function sendToStudent(s: repo.Student, body: string, now: Date, meta: { reason: string; rung?: number | null; blockId?: number | null }) {
+  await getMessenger().sms(s.phone, body);
+  await repo.logMessage({
+    studentId: s.id,
+    direction: "out",
+    audience: "student",
+    channel: process.env.SIM_MODE === "1" ? "sim" : "sms",
+    body,
+    reason: meta.reason,
+    rung: meta.rung ?? null,
+    blockId: meta.blockId ?? null,
+    createdAt: now,
+  });
+}
+
+async function sendToParent(s: repo.Student, f: repo.Family, body: string, now: Date, meta: { reason: string; rung?: number | null; blockId?: number | null }) {
+  await getMessenger().sms(f.parentPhone, body);
+  // Logged on the student's timeline so the student can see exactly what the parent saw.
+  await repo.logMessage({
+    studentId: s.id,
+    direction: "out",
+    audience: "parent",
+    channel: process.env.SIM_MODE === "1" ? "sim" : "sms",
+    body,
+    reason: meta.reason,
+    rung: meta.rung ?? null,
+    blockId: meta.blockId ?? null,
+    createdAt: now,
+  });
+}
+
+// ------------------------------------------------------------------ plan --
+
+/** Rebuild the student's upcoming schedule from their open assignments. */
+export async function replan(studentId: number, now: Date) {
+  const s = await repo.getStudent(studentId);
+  const f = await repo.getFamily(s.familyId);
+  await repo.deleteFutureScheduledBlocks(studentId, now);
+  const keep = await repo.blocksForStudent(studentId, now);
+  const open = await repo.openAssignments(studentId);
+
+  const items = [];
+  for (const a of open) {
+    const worked = await repo.workedMinutes(a.id);
+    const booked = keep
+      .filter((b) => b.assignmentId === a.id && b.status !== "done" && b.status !== "missed")
+      .reduce((m, b) => m + (b.endAt.getTime() - b.startAt.getTime()) / MINUTE, 0);
+    items.push({ id: a.id, dueAt: a.dueAt, minutesRemaining: Math.max(0, a.estMinutes - worked - booked) });
+  }
+
+  // Homework window: after kickoff until 30 minutes before quiet hours.
+  const windowEnd = minutesToHhmm(hhmmToMinutes(f.quietStart) - 30);
+  const plan = planBlocks({
+    now,
+    timeZone: f.timezone,
+    windowStart: f.kickoffTime,
+    weekendWindowStart: "10:00",
+    windowEnd,
+    assignments: items,
+    busy: keep.filter((b) => b.status !== "done" && b.status !== "missed").map((b) => ({ start: b.startAt, end: b.endAt })),
+  });
+  for (const p of plan) {
+    await repo.insertBlock({ assignmentId: p.assignmentId, studentId, startAt: p.start, endAt: p.end });
+  }
+  return plan;
+}
+
+function minutesToHhmm(m: number) {
+  const mm = ((m % 1440) + 1440) % 1440;
+  return `${String(Math.floor(mm / 60)).padStart(2, "0")}:${String(mm % 60).padStart(2, "0")}`;
+}
+
+// ------------------------------------------------------------------ tick --
+
+export interface TickResult {
+  sent: number;
+  checked: number;
+}
+
+export async function tick(now: Date): Promise<TickResult> {
+  let sent = 0;
+  // Kickoff and digest first, so the day's plan lands before the first reminder.
+  for (const s of await repo.listStudents()) {
+    const f = await repo.getFamily(s.familyId);
+    sent += await maybeKickoff(s, f, now);
+    sent += await maybeDigest(s, f, now);
+  }
+
+  const blocks = await repo.blocksDue(now);
+  const cache = new Map<number, { s: repo.Student; f: repo.Family }>();
+
+  for (const b of blocks) {
+    if (!cache.has(b.studentId)) {
+      const s = await repo.getStudent(b.studentId);
+      cache.set(b.studentId, { s, f: await repo.getFamily(s.familyId) });
+    }
+    const { s, f } = cache.get(b.studentId)!;
+    const a = await repo.getAssignment(b.assignmentId);
+    if (a.status !== "open") {
+      await repo.updateBlock(b.id, { status: "done", nextCheckAt: null });
+      continue;
+    }
+    if (!canText(s, now)) {
+      await repo.updateBlock(b.id, { nextCheckAt: new Date(now.getTime() + HOUR) });
+      continue;
+    }
+
+    // One ladder at a time: a new block waits while an earlier one is still
+    // unresolved, so a silent student never gets parallel nag threads.
+    if (b.status === "scheduled" && (await repo.hasLiveBlock(s.id, b.id))) {
+      await repo.updateBlock(b.id, { nextCheckAt: new Date(now.getTime() + 5 * MINUTE) });
+      continue;
+    }
+
+    const quiet = inWindow(now, f.timezone, f.quietStart, f.quietEnd);
+    const decision = decide(b, {
+      now,
+      dueAt: a.dueAt,
+      quiet,
+      quietEndsAt: quiet ? nextLocalTime(now, f.timezone, f.quietEnd) : null,
+      sentLastHour: await repo.outboundCount(s.id, new Date(now.getTime() - HOUR)),
+      sentToday: await repo.outboundCount(s.id, zonedTime(localParts(now, f.timezone).date, "00:00", f.timezone)),
+      missedThisWeek: await repo.missedBlocksSince(s.id, new Date(now.getTime() - 7 * 24 * HOUR)),
+      policy: policyForIntensity(s.intensity),
+    });
+
+    for (const action of decision.actions) {
+      await perform(action, { s, f, a, b }, now);
+      sent++;
+    }
+    await repo.updateBlock(b.id, decision.next);
+    if (decision.next.status === "missed") await replan(s.id, now);
+  }
+
+  return { sent, checked: blocks.length };
+}
+
+async function perform(action: Action, ctx: { s: repo.Student; f: repo.Family; a: repo.Assignment; b: repo.Block }, now: Date) {
+  const { s, f, a, b } = ctx;
+  const cc = await coachContext(s, f, a, b);
+  if (action.kind === "student") {
+    const body = await composeMessage(action.purpose, cc);
+    await sendToStudent(s, body, now, { reason: action.purpose, rung: action.rung, blockId: b.id });
+  } else if (action.kind === "call") {
+    const script = `${s.name}, it's time to work on ${a.title}. What's getting in the way? Text me back when you start.`;
+    await getMessenger().call(s.phone, script);
+    await repo.logMessage({ studentId: s.id, direction: "out", audience: "student", channel: "voice", body: script, reason: "call", rung: 4, blockId: b.id, createdAt: now });
+  } else {
+    const body = templateFor("parent_alert", cc);
+    await sendToParent(s, f, body, now, { reason: `parent_alert:${action.reason}`, rung: 5, blockId: b.id });
+  }
+}
+
+async function maybeKickoff(s: repo.Student, f: repo.Family, now: Date): Promise<number> {
+  const local = localParts(now, f.timezone);
+  if (s.lastKickoffOn === local.date) return 0;
+  // Kickoff goes out 15 minutes before the homework window opens.
+  const kickoffAt = hhmmToMinutes(f.kickoffTime) - 15;
+  if (local.minutes < kickoffAt || local.minutes > kickoffAt + 120) return 0;
+  if (!canText(s, now) || inWindow(now, f.timezone, f.quietStart, f.quietEnd)) return 0;
+  await repo.updateStudent(s.id, { lastKickoffOn: local.date });
+
+  const dayEnd = zonedTime(local.date, "23:59", f.timezone);
+  const today = (await repo.blocksForStudent(s.id, now)).filter(
+    (b) => b.startAt <= dayEnd && b.status !== "done" && b.status !== "missed",
+  );
+  if (today.length === 0) return 0;
+  const lines: string[] = [];
+  for (const b of today.slice(0, 4)) {
+    const a = await repo.getAssignment(b.assignmentId);
+    lines.push(`${formatLocal(b.startAt, f.timezone).replace(/^\w+ /, "")} ${a.course ? `${a.course} ` : ""}${a.title}`);
+  }
+  const first = await repo.getAssignment(today[0].assignmentId);
+  const cc = await coachContext(s, f, first);
+  const body = await composeMessage("kickoff", { ...cc, title: lines.join("; ") });
+  await sendToStudent(s, body, now, { reason: "kickoff" });
+  return 1;
+}
+
+async function maybeDigest(s: repo.Student, f: repo.Family, now: Date): Promise<number> {
+  const local = localParts(now, f.timezone);
+  if (s.lastDigestOn === local.date) return 0;
+  if (local.minutes < hhmmToMinutes(f.digestTime) || local.minutes > hhmmToMinutes(f.digestTime) + 120) return 0;
+  await repo.updateStudent(s.id, { lastDigestOn: local.date });
+
+  const dayStart = zonedTime(local.date, "00:00", f.timezone);
+  const all = await repo.allAssignments(s.id);
+  const doneToday = all.filter((a) => a.completedAt && a.completedAt >= dayStart);
+  const dueSoon = all.filter((a) => a.status === "open" && a.dueAt.getTime() - now.getTime() < 48 * HOUR);
+  const blocks = (await repo.blocksForStudent(s.id, dayStart)).filter((b) => b.startAt <= now);
+  const missed = blocks.filter((b) => b.status === "missed").length;
+  const worked = blocks.filter((b) => b.status === "done" || b.status === "active").length;
+
+  const parts = [`DueDateBuddy daily for ${s.name}:`];
+  parts.push(doneToday.length ? `Finished: ${doneToday.map((a) => a.title).join(", ")}.` : "Nothing turned in today.");
+  parts.push(`Work blocks: ${worked} done, ${missed} missed.`);
+  if (dueSoon.length) parts.push(`Due in 48h: ${dueSoon.map((a) => `${a.title} (${formatLocal(a.dueAt, f.timezone)})`).join(", ")}.`);
+  await sendToParent(s, f, parts.join(" "), now, { reason: "digest" });
+  return 1;
+}
+
+// --------------------------------------------------------------- inbound --
+
+export interface InboundResult {
+  reply?: string;
+  handledAs: string;
+}
+
+export async function handleInbound(from: string, body: string, now: Date): Promise<InboundResult> {
+  const text = body.trim();
+  const { student, family } = await repo.findByPhone(from);
+
+  if (!student && family) {
+    // Parent texts are logged for the first student; the parent dashboard is the main parent surface.
+    return { handledAs: "parent_message" };
+  }
+  if (!student) return { handledAs: "unknown_number" };
+  const s = student;
+  const f = await repo.getFamily(s.familyId);
+
+  const inbound = await repo.logMessage({
+    studentId: s.id, direction: "in", audience: "student", channel: process.env.SIM_MODE === "1" ? "sim" : "sms",
+    body: text, reason: null, rung: null, blockId: null, createdAt: now,
+  });
+
+  // Carrier keywords. Twilio also enforces STOP at the network level.
+  if (/^(stop|stopall|unsubscribe|cancel|end|quit)$/i.test(text)) {
+    await repo.updateStudent(s.id, { smsOptedOutAt: now });
+    return { handledAs: "opt_out" };
+  }
+  if (/^(start|unstop)$/i.test(text)) {
+    await repo.updateStudent(s.id, { smsOptedOutAt: null, smsOptInAt: s.smsOptInAt ?? now });
+    const reply = "You're back on. I'll text you when your next block starts.";
+    await sendToStudent({ ...s, smsOptedOutAt: null }, reply, now, { reason: "resubscribe" });
+    return { reply, handledAs: "opt_in" };
+  }
+
+  const block = await repo.currentBlock(s.id, now);
+  const a = block ? await repo.getAssignment(block.assignmentId) : (await repo.openAssignments(s.id))[0];
+  const cc = a
+    ? await coachContext(s, f, a, block)
+    : { studentName: s.name, title: "(no open assignments)", dueText: "n/a", coachStyle: s.coachStyle };
+
+  // Wellbeing check, layer 1 (keywords) runs before anything else.
+  const kw = keywordRisk(text);
+  if (kw === "crisis") return crisis(s, f, inbound.id, "keywords", now);
+
+  const it = await interpretReply(text, cc, localParts(now, f.timezone).date);
+  const risk = maxRisk(kw, it.risk);
+  if (risk === "crisis") return crisis(s, f, inbound.id, "model", now);
+  if (risk === "concern") await repo.logRisk(s.id, inbound.id, "concern", kw === "concern" ? "keywords" : "model");
+
+  let reply = it.reply;
+  if (it.intent === "new_assignment") {
+    // A text can hold several assignments ("bio lab fri, math 4.3 tmrw").
+    const today = localParts(now, f.timezone).date;
+    let items = process.env.ANTHROPIC_API_KEY
+      ? await extractFromText(text, { today, timezone: f.timezone, source: "sms" })
+      : [];
+    if (!items.length && it.new_assignment) {
+      items = toItems([{ ...it.new_assignment, est_minutes: null, notes: null }], "sms", f.timezone);
+    }
+    if (items.length) await ingest(s.id, "sms", items, now);
+  } else if (block) {
+    const effect =
+      it.intent === "started" ? ({ kind: "started" } as const)
+      : it.intent === "snooze" ? ({ kind: "snooze", minutes: it.snooze_minutes ?? 30 } as const)
+      : it.intent === "done" ? ({ kind: "engaged" } as const) // "done" needs proof; see below
+      : ({ kind: "engaged" } as const);
+    const patch = applyReply(block, effect, now);
+    if (patch.snoozeDenied) {
+      reply = "You've already pushed this one twice. Let's just start: open it and do 10 minutes. Reply 1 when you're in.";
+    }
+    const { snoozeDenied: _ignored, ...rest } = patch;
+    await repo.updateBlock(block.id, { ...rest, lastReplyAt: now });
+
+    if (it.intent === "done" && a) {
+      // LMS "turned in" status is the strongest proof (picked up by sync). For
+      // manual/SMS tasks we accept the student's word plus an optional photo.
+      if (a.source === "google_classroom" || a.source === "canvas") {
+        reply = "Nice! I'll check it off as soon as your class site shows it turned in.";
+      } else {
+        await repo.completeAssignment(a.id, now, `student said: ${text}`);
+        await replan(s.id, now);
+      }
+    }
+  }
+
+  if (risk === "concern") reply = `${reply}${CONCERN_REPLY_SUFFIX}`;
+  await sendToStudent(s, reply, now, { reason: `reply:${it.intent}`, blockId: block?.id ?? null });
+  return { reply, handledAs: it.intent };
+}
+
+async function crisis(s: repo.Student, f: repo.Family, messageId: number, source: string, now: Date): Promise<InboundResult> {
+  await repo.logRisk(s.id, messageId, "crisis", source);
+  // Pause all nudging for 24h. A human reviews the risk queue before resuming.
+  await repo.updateStudent(s.id, { pausedUntil: new Date(now.getTime() + 24 * HOUR) });
+  await sendToStudent(s, CRISIS_REPLY, now, { reason: "crisis" });
+  await sendToParent(
+    s, f,
+    `DueDateBuddy safety alert: ${s.name} sent a message that may mean they're struggling or unsafe. Please check in with them now. ` +
+      `If you believe they're in danger, call 911. The 988 Lifeline (call or text 988) also supports parents. Homework reminders are paused.`,
+    now,
+    { reason: "crisis_alert" },
+  );
+  return { reply: CRISIS_REPLY, handledAs: "crisis" };
+}
+
+/** Called by a sync source (Classroom, Canvas) when it sees a submission turned in. */
+export async function markTurnedIn(assignmentId: number, now: Date) {
+  const a = await repo.getAssignment(assignmentId);
+  if (!a || a.status !== "open") return;
+  await repo.completeAssignment(a.id, now, `${a.source}: turned in`);
+  const s = await repo.getStudent(a.studentId);
+  const f = await repo.getFamily(s.familyId);
+  await replan(s.id, now);
+  if (canText(s, now) && !inWindow(now, f.timezone, f.quietStart, f.quietEnd)) {
+    await sendToStudent(s, `Your class site shows ${a.title} turned in. Nice work, that's one off the list.`, now, { reason: "celebrate" });
+  }
+}
+
+export type { Purpose };
+
+/**
+ * A photo arrived (MMS). Claude decides whether it's homework to add (planner,
+ * syllabus, whiteboard, screenshot of a school app) or proof of finished work.
+ */
+export async function handlePhoto(from: string, image: ImageInput, caption: string, now: Date): Promise<InboundResult> {
+  const { student } = await repo.findByPhone(from);
+  if (!student) return { handledAs: "unknown_number" };
+  const f = await repo.getFamily(student.familyId);
+  await repo.logMessage({
+    studentId: student.id, direction: "in", audience: "student", channel: "mms",
+    body: caption ? `[photo] ${caption}` : "[photo]", reason: "photo", rung: null, blockId: null, createdAt: now,
+  });
+  const block = await repo.currentBlock(student.id, now);
+  const current = block ? await repo.getAssignment(block.assignmentId) : undefined;
+  const today = localParts(now, f.timezone).date;
+
+  const reading = await readImage(image, { today, timezone: f.timezone, caption, currentTask: current?.title });
+  let reply: string;
+  let handledAs: string;
+
+  if (!reading) {
+    // Offline or unreadable: treat as proof if there's a current task.
+    if (current) {
+      await repo.completeAssignment(current.id, now, "photo (not checked)");
+      await replan(student.id, now);
+      reply = `Got it, checked off ${current.title}.`;
+      handledAs = "proof_accepted";
+    } else {
+      reply = "I couldn't read that photo. Can you text me the assignment and when it's due?";
+      handledAs = "photo_unreadable";
+    }
+  } else if (reading.kind === "assignment_list" && reading.assignments.length) {
+    const items = toItems(reading.assignments, "photo", f.timezone);
+    const res = await ingest(student.id, "photo", items, now);
+    const names = items.slice(0, 4).map((i) => i.title).join(", ");
+    reply = `Added ${res.created} new: ${names}. I'll fit them into your plan and ping you when it's time.`;
+    handledAs = "photo_assignments";
+  } else if (reading.kind === "completed_work" && current && reading.completed_work_matches_current_task) {
+    await repo.completeAssignment(current.id, now, `photo: ${reading.reason}`);
+    await replan(student.id, now);
+    reply = `Checked off: ${current.title}. That's how it's done.`;
+    handledAs = "proof_accepted";
+  } else if (reading.kind === "completed_work" && current) {
+    reply = `Hmm, that doesn't look like ${current.title} yet (${reading.reason}). Send another photo or a link when it's done.`;
+    handledAs = "proof_rejected";
+  } else {
+    reply = "Thanks! I couldn't find homework or due dates in that one. Text me the assignment and when it's due.";
+    handledAs = "photo_other";
+  }
+  await sendToStudent(student, reply, now, { reason: `photo:${handledAs}`, blockId: block?.id ?? null });
+  return { reply, handledAs };
+}

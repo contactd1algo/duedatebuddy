@@ -1,0 +1,109 @@
+# DueDateBuddy
+
+A persistent AI homework coach for high school students. It pulls in assignments from wherever they live, plans work blocks, and texts the student when each block starts. If the student goes quiet, it keeps following up, kindly and persistently, and loops in a parent only when a deadline is at risk. The student never has to open an app or remember to check in.
+
+This is the MVP prototype. Product concept: [Persistent AI Homework Coach: Product Concept](https://claude.ai/artifact/RTHPhyUdx8yZ7eKKxiyvr6).
+
+## Try it in 2 minutes (no keys needed)
+
+```bash
+npm install
+cp .env.example .env.local      # SIM_MODE=1 by default: no real texts
+npm run seed                    # demo family, clock set to 3:00pm
+npm run dev
+```
+
+Open http://localhost:3000/simulator. You are the student's phone. Use **+15m / +1h** to fast-forward and watch the coach follow up when you don't answer, or reply `1` (started), `2` (later), `3` (stuck), `done`, or anything in your own words. The seed script prints the parent dashboard link.
+
+Without `ANTHROPIC_API_KEY`, the coach uses built-in message templates and keyword parsing, so the whole loop still runs. Add a key to get Claude-written messages, free-text understanding, and photo reading.
+
+## How it works
+
+```
+ Homework sources                       Coach engine                        Channels
+ ─────────────────                      ────────────                        ────────
+ Google Classroom  ┐                    planner.ts    earliest-deadline-    Twilio SMS
+ Canvas            ├─ sync every 3h ─┐               first work blocks     (voice: off)
+ Calendar feeds    ┘                 │                                      Parent SMS
+ (Schoology, Blackboard, Brightspace,├─► ingest ─►  escalation.ts  pure ─►  Simulator
+  Moodle, PowerSchool, any .ics)     │              state machine per        (SIM_MODE)
+ Photo / screenshot by text ┐        │              block, quiet hours,
+ Forwarded teacher email    ├─ Claude┘              caps
+ Pasted text, plain SMS     ┘ extracts              engine.ts  tick() every minute
+ Web form                                           coach/claude.ts  words only
+```
+
+**Claude decides the words, code decides the timing.** `escalation.ts` is a pure, fully tested state machine that controls when anything is sent. Claude (`coach/claude.ts`, `intake/extract.ts`) writes messages, reads replies, extracts assignments from photos and emails, and checks proof-of-completion photos. A model can never cause extra messages.
+
+### The escalation ladder
+
+| Rung | When | Message |
+| --- | --- | --- |
+| 1 Reminder | block starts | first step + quick replies (1 / 2 / 3) |
+| 2 Follow-up | no reply after 15 min | light check-in |
+| 3 Direct | no reply after 30 more min, repeated twice, 20 min apart | firm, short, due date |
+| 4 Call | optional, off by default | AI voice call |
+| 5 Parent | due within 24h, or 3 missed blocks in a week | student is told first, then parent gets a factual alert |
+
+Any reply resets to rung 0. Snoozes are capped (2 per block, 45 min max). A missed block is rescheduled automatically. Only one ladder runs at a time per student. Intervals stretch or tighten with the parent-set intensity (earned autonomy).
+
+### Homework sources
+
+| Source | How | Knows "turned in"? |
+| --- | --- | --- |
+| Google Classroom | OAuth, read-only scopes | yes |
+| Canvas | student access token, Planner API | yes |
+| Any calendar feed | paste the webcal/https link (Schoology, Blackboard, Brightspace, Moodle, PowerSchool, Canvas, Teams, Google Calendar) | no |
+| Photo or screenshot | text it to the coach: planner page, syllabus, whiteboard, school app screenshot | n/a |
+| Forwarded email | `hw+<code>@INTAKE_EMAIL_DOMAIN` (Postmark or SendGrid inbound) | n/a |
+| Paste box | dashboard: paste a teacher email, syllabus, portal list | n/a |
+| Plain text | "bio lab due fri, math 4.3 tmrw" | n/a |
+| Web form | dashboard | n/a |
+
+Adding a new LMS means writing one `SyncAdapter` (`src/lib/intake/types.ts`) that returns `IntakeItem`s. Everything flows through `ingest()`, which dedupes by source and id, closes submitted work, and replans.
+
+### Proof of completion
+
+Done means verified: the LMS reports it turned in (Classroom, Canvas), or the student texts a photo that Claude judges plausible for the task. For other sources, the student's "done" is accepted.
+
+## Safety and privacy
+
+- **Consent:** parent creates the account and consents; student agrees separately; explicit SMS opt-in for both numbers. Under-13 signups are blocked (COPPA).
+- **STOP / START** honored immediately (Twilio also enforces STOP at the carrier level).
+- **Quiet hours** (default 9:30pm to 7am) and message caps (4/hour, 14/day) are enforced in the state machine.
+- **Wellbeing:** every inbound text goes through a keyword check, then Claude. Crisis signals pause all nudging for 24h, send 988 and Crisis Text Line resources, alert the parent, and log a risk event for human review. Concern signals soften the reply.
+- **Transparency:** every parent message is on the student's timeline too.
+- **Academic integrity:** the coach explains and breaks tasks down, but is instructed never to produce work the student could hand in.
+- **Data:** LMS access is read-only; student data is used only for coaching.
+
+This is a starting point, not legal advice. Before real students: privacy and TCPA review, A2P 10DLC registration, a published privacy policy, and a risk-review process.
+
+## Configuration
+
+See `.env.example`. Key settings:
+
+- `DATABASE_URL`: Postgres. Empty means embedded PGlite in `./.data` (dev, simulator, tests).
+- `SIM_MODE=1`: no real texts; enables `/simulator` and its clock controls.
+- `ANTHROPIC_API_KEY`, `COACH_MODEL` (default `claude-opus-5-5`, with server-side refusal fallbacks enabled). For lower cost at scale, set `COACH_MODEL=claude-haiku-5-5` and compare message quality.
+- `TWILIO_*`: set the messaging webhook to `/api/twilio/inbound`. Signatures are validated.
+- `GOOGLE_CLIENT_ID/SECRET`: OAuth redirect `/api/google/callback`.
+- `INTAKE_EMAIL_DOMAIN/SECRET`: forwarding-address intake.
+- `CRON_SECRET`: protects `/api/cron/tick`. `vercel.json` runs it every minute; elsewhere use `npm run worker`.
+
+## Development
+
+```bash
+npm test          # 36 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
+npm run typecheck
+npm run build
+```
+
+## Known gaps (next steps)
+
+- **Auth:** the parent dashboard uses a secret link instead of real login. Add proper auth (e.g. email magic links) before launch.
+- **Secrets at rest:** Canvas tokens and Google refresh tokens are stored as plain JSON. Encrypt them (KMS or libsodium) before launch.
+- Feed URL fetching blocks obvious private addresses but doesn't re-check DNS (SSRF hardening).
+- Student-facing web view of their own timeline; parent replies by SMS.
+- Weekly recap and automatic intensity tuning; time estimates learned from history.
+- AI voice calls (rung 4) are implemented but off; they need separate voice consent.
+- Admin queue for reviewing risk events.

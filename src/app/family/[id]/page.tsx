@@ -1,0 +1,257 @@
+import { notFound } from "next/navigation";
+import {
+  addAssignment,
+  addCanvasSource,
+  addFeedSource,
+  pasteAssignments,
+  removeSourceAction,
+  resumeStudent,
+  syncSourceNow,
+  updateSettings,
+} from "../../actions";
+import { now } from "@/lib/clock";
+import * as repo from "@/lib/repo";
+import { formatLocal } from "@/lib/time";
+
+export const dynamic = "force-dynamic";
+
+export default async function FamilyPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ t?: string; welcome?: string; connected?: string }>;
+}) {
+  const { id } = await params;
+  const { t, welcome, connected } = await searchParams;
+  const family = await repo.getFamilyWithToken(Number(id), t);
+  if (!family) notFound();
+
+  const at = await now();
+  const tz = family.timezone;
+  const students = await repo.studentsInFamily(family.id);
+  const hidden = (
+    <>
+      <input type="hidden" name="familyId" value={family.id} />
+      <input type="hidden" name="t" value={family.accessToken} />
+    </>
+  );
+
+  return (
+    <>
+      <h1>{family.parentName}&apos;s family</h1>
+      <p className="muted">
+        Bookmark this page: the link is your login for now. Times shown in {tz}.
+      </p>
+      {welcome && (
+        <p className="card">
+          You&apos;re set up. Connect Google Classroom below, or add an assignment by hand. Your student can also text new
+          assignments to the coach.
+        </p>
+      )}
+      {connected && <p className="card">Google Classroom connected and synced.</p>}
+
+      {await Promise.all(
+        students.map(async (s) => {
+          const assignments = await repo.allAssignments(s.id);
+          const blocks = await repo.blocksForStudent(s.id, new Date(at.getTime() - 24 * 3600_000));
+          const messages = (await repo.messagesFor(s.id, 60)).reverse();
+          const title = new Map(assignments.map((a) => [a.id, a.title]));
+          const paused = s.pausedUntil && s.pausedUntil > at;
+          const sources = await repo.sourcesFor(s.id);
+          const intakeDomain = process.env.INTAKE_EMAIL_DOMAIN;
+          const studentFields = (
+            <>
+              {hidden}
+              <input type="hidden" name="studentId" value={s.id} />
+            </>
+          );
+
+          return (
+            <section key={s.id}>
+              <h2>
+                {s.name} <span className="muted" style={{ fontWeight: 400 }}>{s.phone}</span>
+              </h2>
+              {paused && (
+                <form action={resumeStudent} className="card" style={{ borderColor: "var(--bad)" }}>
+                  {hidden}
+                  <input type="hidden" name="studentId" value={s.id} />
+                  <strong>Reminders are paused</strong> after a safety alert, until {formatLocal(s.pausedUntil!, tz)}. Please
+                  check in with {s.name} first.{" "}
+                  <button className="secondary" type="submit">Resume now</button>
+                </form>
+              )}
+              {s.smsOptedOutAt && <p className="card">{s.name} replied STOP and won&apos;t get texts until they reply START.</p>}
+
+              <div className="grid">
+                <div className="card">
+                  <strong>Assignments</strong> <span className="muted">from every source</span>
+                  <table>
+                    <thead><tr><th>Due</th><th>Assignment</th><th>Status</th></tr></thead>
+                    <tbody>
+                      {assignments.map((a) => (
+                        <tr key={a.id}>
+                          <td>{formatLocal(a.dueAt, tz)}</td>
+                          <td>{a.course ? `${a.course}: ` : ""}{a.title} <span className="muted">· {a.source.replace("_", " ")}</span></td>
+                          <td><span className={`pill ${a.status === "done" ? "done" : ""}`}>{a.status}</span></td>
+                        </tr>
+                      ))}
+                      {assignments.length === 0 && <tr><td colSpan={3} className="muted">Nothing yet.</td></tr>}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="card">
+                  <strong>Add an assignment</strong>
+                  <form action={addAssignment}>
+                    {studentFields}
+                    <label>Title</label>
+                    <input name="title" required placeholder="Chapter 5 reading notes" />
+                    <label>Class</label>
+                    <input name="course" placeholder="History" />
+                    <div className="row">
+                      <div style={{ flex: 1 }}><label>Due date</label><input name="dueDate" type="date" required /></div>
+                      <div style={{ flex: 1 }}><label>Due time</label><input name="dueTime" type="time" defaultValue="08:00" /></div>
+                    </div>
+                    <label>Estimated minutes</label>
+                    <input name="estMinutes" type="number" defaultValue={45} min={10} max={600} />
+                    <button type="submit" style={{ marginTop: 12 }}>Add and plan</button>
+                  </form>
+                </div>
+              </div>
+
+
+              <h2>Where {s.name}&apos;s homework comes from</h2>
+              <p className="muted">
+                Connect as many as you like. Synced sources are checked every 3 hours. {s.name} can also text the coach a photo
+                of a planner, syllabus or whiteboard, or just text the assignment.
+              </p>
+              <div className="card">
+                <table>
+                  <thead><tr><th>Source</th><th>Last sync</th><th></th></tr></thead>
+                  <tbody>
+                    {sources.map((src) => (
+                      <tr key={src.id}>
+                        <td>{src.label}{src.lastError && <div style={{ color: "var(--bad)" }}>{src.lastError}</div>}</td>
+                        <td>{src.lastSyncedAt ? formatLocal(src.lastSyncedAt, tz) : "never"}</td>
+                        <td className="row">
+                          <form action={syncSourceNow}>{studentFields}<input type="hidden" name="sourceId" value={src.id} /><button className="secondary">Sync now</button></form>
+                          <form action={removeSourceAction}>{studentFields}<input type="hidden" name="sourceId" value={src.id} /><button className="secondary">Remove</button></form>
+                        </td>
+                      </tr>
+                    ))}
+                    <tr><td>Text messages and photos to the coach</td><td>always on</td><td></td></tr>
+                    {intakeDomain && (
+                      <tr><td>Forward teacher emails to <code>hw+{s.intakeCode}@{intakeDomain}</code></td><td>always on</td><td></td></tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
+              <div className="grid" style={{ marginTop: 16 }}>
+                <div className="card">
+                  <strong>Google Classroom</strong>
+                  <p className="muted">Sign in with {s.name}&apos;s school Google account. Read-only; we also see when work is turned in.</p>
+                  <a className="button" href={`/api/google/start?student=${s.id}&t=${family.accessToken}`}>Connect Google Classroom</a>
+                </div>
+                <div className="card">
+                  <strong>Canvas</strong>
+                  <p className="muted">In Canvas: Account → Settings → New Access Token. We also see when work is submitted.</p>
+                  <form action={addCanvasSource}>
+                    {studentFields}
+                    <label>School Canvas address</label>
+                    <input name="baseUrl" placeholder="https://yourschool.instructure.com" required />
+                    <label>Access token</label>
+                    <input name="token" type="password" required />
+                    <button type="submit" style={{ marginTop: 12 }}>Connect Canvas</button>
+                  </form>
+                </div>
+                <div className="card">
+                  <strong>Any school calendar feed</strong>
+                  <p className="muted">
+                    Schoology, Blackboard, Brightspace, Moodle, PowerSchool, Canvas, a teacher&apos;s Google Calendar: copy the
+                    calendar feed link (webcal:// or https://) from its calendar settings.
+                  </p>
+                  <form action={addFeedSource}>
+                    {studentFields}
+                    <label>Feed URL</label>
+                    <input name="url" placeholder="webcal://..." required />
+                    <label>Name (optional)</label>
+                    <input name="label" placeholder="Schoology" />
+                    <button type="submit" style={{ marginTop: 12 }}>Add feed</button>
+                  </form>
+                </div>
+                <div className="card">
+                  <strong>Paste anything</strong>
+                  <p className="muted">A teacher email, a syllabus, a list from the school portal. The coach pulls out assignments and due dates.</p>
+                  <form action={pasteAssignments}>
+                    {studentFields}
+                    <textarea name="text" rows={5} required placeholder="Due Friday: Gatsby ch. 6 response..." />
+                    <button type="submit" style={{ marginTop: 12 }}>Find assignments</button>
+                  </form>
+                </div>
+              </div>
+
+              <h2>Plan</h2>
+              <div className="card">
+                <table>
+                  <thead><tr><th>When</th><th>Work on</th><th>Status</th><th>Ladder</th></tr></thead>
+                  <tbody>
+                    {blocks.map((b) => (
+                      <tr key={b.id}>
+                        <td>{formatLocal(b.startAt, tz)} to {formatLocal(b.endAt, tz).replace(/^\w+ /, "")}</td>
+                        <td>{title.get(b.assignmentId)}</td>
+                        <td><span className={`pill ${b.status}`}>{b.status}</span></td>
+                        <td className="muted">{b.rung ? `rung ${b.rung}` : ""}{b.snoozes ? `, ${b.snoozes} snooze` : ""}</td>
+                      </tr>
+                    ))}
+                    {blocks.length === 0 && <tr><td colSpan={4} className="muted">No blocks scheduled.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+
+              <h2>Message log</h2>
+              <p className="muted">Everything the coach sent and received. {s.name} can see the parent messages too.</p>
+              <div className="card">
+                <table>
+                  <thead><tr><th>Time</th><th>Who</th><th>Message</th></tr></thead>
+                  <tbody>
+                    {messages.map((m) => (
+                      <tr key={m.id}>
+                        <td style={{ whiteSpace: "nowrap" }}>{formatLocal(m.createdAt, tz)}</td>
+                        <td>{m.direction === "in" ? s.name : m.audience === "parent" ? "Coach → you" : "Coach"}</td>
+                        <td>{m.body}{m.reason && <span className="muted"> · {m.reason}</span>}</td>
+                      </tr>
+                    ))}
+                    {messages.length === 0 && <tr><td colSpan={3} className="muted">No messages yet.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        }),
+      )}
+
+      <h2>Settings</h2>
+      <form action={updateSettings} className="card">
+        {hidden}
+        <div className="grid">
+          <div><label>Homework starts</label><input name="kickoffTime" type="time" defaultValue={family.kickoffTime} /></div>
+          <div><label>Quiet hours start</label><input name="quietStart" type="time" defaultValue={family.quietStart} /></div>
+          <div><label>Quiet hours end</label><input name="quietEnd" type="time" defaultValue={family.quietEnd} /></div>
+          <div><label>Daily digest</label><input name="digestTime" type="time" defaultValue={family.digestTime} /></div>
+        </div>
+        {students.map((s) => (
+          <div key={s.id}>
+            <label>Follow-up intensity for {s.name}</label>
+            <select name={`intensity_${s.id}`} defaultValue={String(s.intensity)}>
+              <option value="0">Light (earned autonomy, slower follow-ups)</option>
+              <option value="1">Standard</option>
+              <option value="2">Tight (faster follow-ups)</option>
+            </select>
+          </div>
+        ))}
+        <button type="submit" style={{ marginTop: 12 }}>Save</button>
+      </form>
+    </>
+  );
+}
