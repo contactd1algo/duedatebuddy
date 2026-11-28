@@ -110,11 +110,16 @@ See `.env.example`. Key settings:
 - `GOOGLE_CLIENT_ID/SECRET`: OAuth redirect `/api/google/callback`.
 - `INTAKE_EMAIL_DOMAIN/SECRET`: forwarding-address intake.
 - `CRON_SECRET`: protects `/api/cron/tick`. `vercel.json` runs it every minute; elsewhere use `npm run worker`.
+- `SMS_ALLOWLIST`: comma-separated numbers. When set, texts and calls to any other number are dropped. Use it for every real-phone test.
+
+## Hosting
+
+`render.yaml` deploys the app, the every-minute worker and Postgres on Render at fixed monthly prices (Render → New → Blueprint). Step-by-step guide for a first test with a real phone: [docs/TESTING-WITH-A-REAL-PHONE.md](docs/TESTING-WITH-A-REAL-PHONE.md).
 
 ## Development
 
 ```bash
-npm test          # 40 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
+npm test          # 41 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
 npm run typecheck
 npm run build
 ```

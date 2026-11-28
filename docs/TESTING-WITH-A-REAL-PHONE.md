@@ -1,0 +1,70 @@
+# Testing with one real student phone
+
+Goal: a private copy of DueDateBuddy on the internet that texts one test student (and you, as the parent), and can't text anyone else.
+
+Time: about an hour of setup, plus waiting for US texting approval (see step 2).
+Cost: about $20/month on Render, plus a few dollars of Twilio and Claude usage.
+
+## 1. Get a Claude API key (5 min)
+
+1. Sign in at platform.claude.com, add a payment method, and set a monthly spend limit (e.g. $10).
+2. Create an API key. Keep it for step 3.
+
+## 2. Get a texting number from Twilio (15 min, then approval wait)
+
+1. Sign up at twilio.com. Upgrade from trial (add a card) so messages don't carry a trial prefix and can go to any number on your safety list.
+2. Buy a phone number with SMS. A **toll-free** number is the quickest to get approved for US texting.
+3. Submit **toll-free verification** (Twilio Console → Messaging → Regulatory compliance). Describe the use: "Homework reminders to students and parents who opted in on our website. Reply STOP to opt out." Approval usually takes a few business days. Until it's approved, US carriers may block or filter messages.
+   - Alternative: a local number with **A2P 10DLC** registration (a "Sole Proprietor" brand works for an individual). This also takes days.
+4. Note your **Account SID**, **Auth Token** and the **phone number** (in +1XXXXXXXXXX format).
+
+## 3. Deploy to Render (15 min)
+
+1. Sign up at render.com with your GitHub account and give it access to the `duedatebuddy` repo.
+2. **New → Blueprint**, pick `duedatebuddy`, branch `feat/mvp-prototype`. Render reads `render.yaml` and creates the app, the worker and the database.
+3. Fill in the settings it asks for:
+
+   | Setting | Value |
+   | --- | --- |
+   | `APP_URL` | `https://duedatebuddy.onrender.com` (the app's address, shown after the first deploy; update it if it differs) |
+   | `SMS_ALLOWLIST` | your phone and the test student's phone, comma-separated: `+15551234567,+15557654321` |
+   | `ANTHROPIC_API_KEY` | from step 1 |
+   | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` | from step 2 |
+
+4. Click **Apply**. The first deploy takes about 5 minutes.
+
+`SMS_ALLOWLIST` is the safety net: while it's set, the app drops any text or call to a number that isn't on it. Leave it set for the whole test.
+
+## 4. Connect Twilio to the app (2 min)
+
+Twilio Console → Phone Numbers → your number → **Messaging configuration** → "A message comes in": Webhook, `https://<your APP_URL>/api/twilio/inbound`, HTTP POST. Save.
+
+This is how the student's replies reach the coach.
+
+## 5. Sign up the test student (5 min)
+
+1. Open `https://<your APP_URL>/signup`.
+2. Parent: you, with your phone. Student: the test student's name and phone. Set homework start time and quiet hours.
+3. Check the three consent boxes (make sure the student actually agrees) and create the account.
+4. **Bookmark the dashboard page you land on.** That link is your login for now.
+5. Add an assignment or two on the dashboard (or connect Google Classroom / Canvas, or paste a teacher email). The coach plans work blocks right away.
+
+## 6. Run the test
+
+- The coach sends a kickoff 15 minutes before homework time, then a reminder when each block starts.
+- Try: ignore it (watch it follow up, then text you as the parent if the deadline is close), reply `1`, `2`, `3`, describe where you're stuck, say `done`, send a photo of finished work, text a new assignment ("chem worksheet due monday").
+- Everything sent and received shows on the dashboard's message log.
+- To test faster, add an assignment due tomorrow morning with homework start time a few minutes from now (Settings on the dashboard).
+- The student can reply `STOP` at any time; `START` turns texts back on.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| No texts arrive | Render → duedatebuddy-worker → Logs. `[allowlist] blocked` means the number isn't on `SMS_ALLOWLIST` (check +1 format). Twilio Console → Monitor → Messaging logs shows carrier errors (often "unregistered number" until verification is approved). |
+| Replies get no answer | Twilio webhook URL in step 4, and `APP_URL` must match the address exactly (used to check Twilio's signature). Render → duedatebuddy → Logs. |
+| Messages read like templates | `ANTHROPIC_API_KEY` missing or invalid; check the worker and web logs. |
+
+## When the test is done
+
+Remove `SMS_ALLOWLIST` only when you're ready for real families. Before that, see "Known gaps" in the README (real login, encrypting stored school logins).

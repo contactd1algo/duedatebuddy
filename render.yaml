@@ -1,0 +1,60 @@
+# Render Blueprint: app + scheduler worker + Postgres, fixed monthly pricing.
+# Render dashboard > New > Blueprint > pick this repo. Fill in the secrets it asks for.
+databases:
+  - name: duedatebuddy-db
+    plan: basic-256mb
+    databaseName: duedatebuddy
+    user: duedatebuddy
+
+envVarGroups:
+  - name: duedatebuddy-settings
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SIM_MODE
+        value: "0"
+      - key: APP_URL
+        sync: false # e.g. https://duedatebuddy.onrender.com, or your domain once added
+      - key: SMS_ALLOWLIST
+        sync: false # comma-separated test numbers, e.g. +15551234567,+15557654321
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: COACH_MODEL
+        value: claude-opus-5-5
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM_NUMBER
+        sync: false
+      - key: CRON_SECRET
+        generateValue: true
+
+services:
+  - type: web
+    name: duedatebuddy
+    runtime: node
+    plan: starter
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - fromGroup: duedatebuddy-settings
+      - key: DATABASE_URL
+        fromDatabase:
+          name: duedatebuddy-db
+          property: connectionString
+
+  # Runs the coach's every-minute check (same work as /api/cron/tick).
+  - type: worker
+    name: duedatebuddy-worker
+    runtime: node
+    plan: starter
+    buildCommand: npm ci
+    startCommand: npm run worker
+    envVars:
+      - fromGroup: duedatebuddy-settings
+      - key: DATABASE_URL
+        fromDatabase:
+          name: duedatebuddy-db
+          property: connectionString

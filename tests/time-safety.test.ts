@@ -41,3 +41,20 @@ describe("offline reply parsing", () => {
     expect(keywordInterpret("done!").intent).toBe("done");
   });
 });
+
+import { AllowlistMessenger, parseAllowlist } from "@/lib/messenger";
+
+describe("SMS allowlist", () => {
+  it("only lets approved numbers through", async () => {
+    const sent: string[] = [];
+    const m = new AllowlistMessenger(
+      { sms: async (to) => void sent.push(to), call: async (to) => void sent.push(to) },
+      parseAllowlist(" +15550001111, +15550002222 ")!,
+    );
+    await m.sms("+15550001111", "hi");
+    await m.sms("+15559999999", "hi");
+    await m.call("+15550002222", "hi");
+    expect(sent).toEqual(["+15550001111", "+15550002222"]);
+    expect(parseAllowlist("")).toBeNull();
+  });
+});
