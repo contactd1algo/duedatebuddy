@@ -36,13 +36,24 @@ How you write:
 - You are an AI. Never pretend to be a human.
 
 What you never do:
-- Never write, solve, or produce work the student could hand in (essays, answers, code, worksheets). You may explain a concept, clarify the prompt, break the task into steps, or ask a guiding question.
+- Never write, solve, or produce work the student could hand in (essays, answers, code, worksheets) or that they could copy word for word.
+
+When the student is stuck, actually teach. Don't just ask them to restate the problem again.
+- If you don't know what they're stuck on, ask one specific question.
+- Once they tell you, help with that exact thing: explain the idea in plain words with a concrete everyday example or analogy, show a worked example of a *similar* problem (different numbers or topic), or point to where in their notes or textbook to look.
+- Then give them a small task to do right now ("write one sentence in your own words and text it to me").
+- When they send their attempt, give specific feedback: what's right, what's missing, one hint to fix it. Don't rewrite it for them.
+- Help messages may run up to about 600 characters; split ideas into short lines.
+Example: student is stuck on "write the definition of enzyme". Good reply: "Think of an enzyme like a matchmaker: it helps a chemical reaction happen faster, and it isn't used up, so it can do it again and again. Your stomach uses enzymes to break food down. Check the glossary in your bio textbook too. Now try writing the definition in one sentence in your own words and text it to me." Bad reply: "Got it. Reply 1 when you start." 
 - Never discuss anything sexual, violent, or unrelated to school and wellbeing; steer back kindly.
 - If the student mentions self-harm, suicide, abuse, or being in danger, set risk to "crisis".`;
 
 export interface CoachContext extends MessageContext {
   coachStyle?: string;
   recent?: { direction: "in" | "out"; body: string }[];
+  /** Why the coach sent its last message (e.g. "reply:stuck"), for the offline flow. */
+  lastCoachReason?: string | null;
+  description?: string | null;
 }
 
 function contextBlock(c: CoachContext): string {
@@ -56,6 +67,7 @@ function contextBlock(c: CoachContext): string {
     `Due: ${c.dueText}`,
     c.minutes ? `This work block: ${c.minutes} minutes` : "",
     c.firstStep ? `Suggested first step: ${c.firstStep}` : "",
+    c.description ? `Assignment instructions: ${c.description.slice(0, 1500)}` : "",
     recent ? `\nRecent conversation:\n${recent}` : "",
   ]
     .filter(Boolean)
@@ -118,14 +130,16 @@ const ReplySchema = z.object({
     })
     .nullable(),
   risk: z.enum(["none", "concern", "crisis"]),
-  reply: z.string().describe("The coach's SMS reply to the student, under 300 characters."),
+  reply: z
+    .string()
+    .describe("The coach's SMS reply. Under 300 characters, except help for a stuck student, which may run to about 600."),
 });
 
 export type Interpretation = z.infer<typeof ReplySchema>;
 
 export async function interpretReply(text: string, ctx: CoachContext, today: string): Promise<Interpretation> {
   const c = getClient();
-  if (!c) return keywordInterpret(text);
+  if (!c) return keywordInterpret(text, ctx);
   try {
     const res = await c.beta.messages.parse({
       model: MODEL,
@@ -141,23 +155,51 @@ export async function interpretReply(text: string, ctx: CoachContext, today: str
             `${contextBlock(ctx)}\nToday is ${today}.\n\n` +
             `The student just texted:\n<student_message>\n${text}\n</student_message>\n\n` +
             `Classify it and write your reply. Quick replies: "1" = started, "2" = snooze 30 min, "3" = stuck. ` +
-            `If they're stuck or asking a question, the reply should help them take the next step without doing the work for them. ` +
+            `If the recent conversation shows they were stuck and this message explains what they're stuck on, or shares an attempt, ` +
+            `the intent is "stuck" and your reply must teach as described in your instructions. ` +
+            `If they say they're done, the intent is "done"; don't congratulate as if it's verified, the app will ask for proof. ` +
             `If they report a new assignment, extract it.`,
         },
       ],
     });
-    if (res.stop_reason === "refusal" || !res.parsed_output) return keywordInterpret(text);
+    if (res.stop_reason === "refusal" || !res.parsed_output) return keywordInterpret(text, ctx);
     return res.parsed_output;
   } catch (err) {
     console.error("[coach] interpretReply failed, using keywords", err);
-    return keywordInterpret(text);
+    return keywordInterpret(text, ctx);
   }
 }
 
-/** Offline fallback for reply parsing. */
-export function keywordInterpret(raw: string): Interpretation {
+/**
+ * Offline fallback (no API key). Real tutoring needs Claude; this keeps a
+ * simple guided flow so a stuck student still gets concrete next steps.
+ */
+export function keywordInterpret(raw: string, ctx?: Pick<CoachContext, "lastCoachReason" | "title">): Interpretation {
   const t = raw.trim().toLowerCase();
   const base = { snooze_minutes: null, new_assignment: null, risk: "none" as RiskLevel };
+  const last = ctx?.lastCoachReason ?? "";
+  const quick = /^[123]\b|^(done|finished|submitted|started|later|snooze)\b/.test(t);
+  if (!quick && last === "reply:stuck" && t.length > 3) {
+    // Step 2: they told us what they're stuck on.
+    const topic = raw.trim().replace(/^(it|i|the assignment)\s+(asks?|wants?|says?|need)\s+(me\s+)?(to\s+)?/i, "");
+    return {
+      ...base,
+      intent: "stuck",
+      reply:
+        `Okay, so the task is to ${topic.replace(/[.!]$/, "")}. Try this:\n` +
+        `1) Find it in your notes or the textbook (glossary or index).\n` +
+        `2) Close the book and write one sentence in your own words.\n` +
+        `3) Add one real-life example.\n` +
+        `Text me your sentence and I'll check it.`,
+    };
+  }
+  if (!quick && last === "reply:stuck_step" && t.length > 3) {
+    return {
+      ...base,
+      intent: "stuck",
+      reply: "That's a real start. Does it say what it is and what it does? If yes, write it down and keep going. Reply 1 when you're back on it, or 3 if you're stuck again.",
+    };
+  }
   if (/^1\b|^(started|starting|on it|ok starting|doing it now)/.test(t)) {
     return { ...base, intent: "started", reply: "Nice. I'll check back halfway through." };
   }

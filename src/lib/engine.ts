@@ -27,7 +27,10 @@ async function coachContext(s: repo.Student, f: repo.Family, a: repo.Assignment,
   const recent = (await repo.messagesFor(s.id, 8))
     .filter((m) => m.audience === "student")
     .map((m) => ({ direction: m.direction, body: m.body }));
+  const lastOut = (await repo.messagesFor(s.id, 8)).filter((m) => m.direction === "out" && m.audience === "student").at(-1);
   return {
+    lastCoachReason: lastOut?.reason ?? null,
+    description: a.description,
     studentName: s.name,
     parentName: f.parentName,
     title: a.title,
@@ -126,6 +129,8 @@ export async function tick(now: Date): Promise<TickResult> {
     sent += await maybeKickoff(s, f, now);
     sent += await maybeDigest(s, f, now);
   }
+
+  sent += await proofReminders(now);
 
   const blocks = await repo.blocksDue(now);
   const cache = new Map<number, { s: repo.Student; f: repo.Family }>();
@@ -235,6 +240,8 @@ async function maybeDigest(s: repo.Student, f: repo.Family, now: Date): Promise<
   const parts = [`DueDateBuddy daily for ${s.name}:`];
   parts.push(doneToday.length ? `Finished: ${doneToday.map((a) => a.title).join(", ")}.` : "Nothing turned in today.");
   parts.push(`Work blocks: ${worked} done, ${missed} missed.`);
+  const unverified = all.filter((a) => a.status === "awaiting_proof");
+  if (unverified.length) parts.push(`Says done, not verified yet: ${unverified.map((a) => a.title).join(", ")}.`);
   if (dueSoon.length) parts.push(`Due in 48h: ${dueSoon.map((a) => `${a.title} (${formatLocal(a.dueAt, f.timezone)})`).join(", ")}.`);
   await sendToParent(s, f, parts.join(" "), now, { reason: "digest" });
   return 1;
@@ -277,7 +284,8 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
   }
 
   const block = await repo.currentBlock(s.id, now);
-  const a = block ? await repo.getAssignment(block.assignmentId) : (await repo.openAssignments(s.id))[0];
+  const waiting = (await repo.awaitingProof(s.id))[0];
+  const a = block ? await repo.getAssignment(block.assignmentId) : waiting ?? (await repo.openAssignments(s.id))[0];
   const cc = a
     ? await coachContext(s, f, a, block)
     : { studentName: s.name, title: "(no open assignments)", dueText: "n/a", coachStyle: s.coachStyle };
@@ -285,6 +293,29 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
   // Wellbeing check, layer 1 (keywords) runs before anything else.
   const kw = keywordRisk(text);
   if (kw === "crisis") return crisis(s, f, inbound.id, "keywords", now);
+
+  // Proof shortcuts that need no interpretation.
+  const proofTarget = waiting ?? a;
+  const link = text.match(/https?:\/\/\S+/)?.[0];
+  if (link && proofTarget && proofTarget.status !== "done") {
+    await repo.completeAssignment(proofTarget.id, now, `link: ${link}`, "link");
+    await replan(s.id, now);
+    const reply = `Got the link. ${proofTarget.title} is checked off. Nice work.`;
+    await sendToStudent(s, reply, now, { reason: "proof:link" });
+    return { reply, handledAs: "proof_link" };
+  }
+  if (waiting && /\b(photo|pic|picture|screenshot|attached)\b/i.test(text)) {
+    const reply = "I didn't get a photo with that text. Attach it with the camera button and send it again.";
+    await sendToStudent(s, reply, now, { reason: "proof:missing_photo" });
+    return { reply, handledAs: "proof_missing" };
+  }
+  if (waiting && /\b(not (done|finished) yet|not yet|still working)\b/i.test(text)) {
+    await repo.reopenAssignment(waiting.id);
+    await replan(s.id, now);
+    const reply = `No problem. I put ${waiting.title} back on your plan and I'll ping you for the next block.`;
+    await sendToStudent(s, reply, now, { reason: "proof:reopened" });
+    return { reply, handledAs: "reopened" };
+  }
 
   const it = await interpretReply(text, cc, localParts(now, f.timezone).date);
   const risk = maxRisk(kw, it.risk);
@@ -302,34 +333,69 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
       items = toItems([{ ...it.new_assignment, est_minutes: null, notes: null }], "sms", f.timezone);
     }
     if (items.length) await ingest(s.id, "sms", items, now);
-  } else if (block) {
-    const effect =
-      it.intent === "started" ? ({ kind: "started" } as const)
-      : it.intent === "snooze" ? ({ kind: "snooze", minutes: it.snooze_minutes ?? 30 } as const)
-      : it.intent === "done" ? ({ kind: "engaged" } as const) // "done" needs proof; see below
-      : ({ kind: "engaged" } as const);
-    const patch = applyReply(block, effect, now);
-    if (patch.snoozeDenied) {
-      reply = "You've already pushed this one twice. Let's just start: open it and do 10 minutes. Reply 1 when you're in.";
-    }
-    const { snoozeDenied: _ignored, ...rest } = patch;
-    await repo.updateBlock(block.id, { ...rest, lastReplyAt: now });
-
-    if (it.intent === "done" && a) {
-      // LMS "turned in" status is the strongest proof (picked up by sync). For
-      // manual/SMS tasks we accept the student's word plus an optional photo.
-      if (a.source === "google_classroom" || a.source === "canvas") {
-        reply = "Nice! I'll check it off as soon as your class site shows it turned in.";
-      } else {
-        await repo.completeAssignment(a.id, now, `student said: ${text}`);
-        await replan(s.id, now);
+  } else {
+    if (block && it.intent !== "done") {
+      const effect =
+        it.intent === "started" ? ({ kind: "started" } as const)
+        : it.intent === "snooze" ? ({ kind: "snooze", minutes: it.snooze_minutes ?? 30 } as const)
+        : ({ kind: "engaged" } as const);
+      const patch = applyReply(block, effect, now);
+      if (patch.snoozeDenied) {
+        reply = "You've already pushed this one twice. Let's just start: open it and do 10 minutes. Reply 1 when you're in.";
       }
+      const { snoozeDenied: _ignored, ...rest } = patch;
+      await repo.updateBlock(block.id, { ...rest, lastReplyAt: now });
+    }
+    if (it.intent === "done" && a && a.status !== "done") {
+      const r = await claimDone(s, a, now);
+      if (r === null) return { handledAs: "done_verified" }; // turned-in confirmation already sent
+      reply = r;
     }
   }
 
   if (risk === "concern") reply = `${reply}${CONCERN_REPLY_SUFFIX}`;
-  await sendToStudent(s, reply, now, { reason: `reply:${it.intent}`, blockId: block?.id ?? null });
+  // Track the offline help flow: the second stuck message gets feedback, not the same steps.
+  const reason = it.intent === "stuck" && cc.lastCoachReason === "reply:stuck" ? "reply:stuck_step" : `reply:${it.intent}`;
+  await sendToStudent(s, reply, now, { reason, blockId: block?.id ?? null });
   return { reply, handledAs: it.intent };
+}
+
+/**
+ * The student says it's done. A claim isn't completion: the assignment waits
+ * for proof (LMS turned-in status, a photo Claude checks, or a link), and the
+ * coach follows up until it arrives. Returns the reply, or null when an LMS
+ * check already confirmed it and sent its own message.
+ */
+async function claimDone(s: repo.Student, a: repo.Assignment, now: Date): Promise<string | null> {
+  await repo.requestProof(a.id, now);
+  const lms = a.source === "google_classroom" || a.source === "canvas";
+  if (lms) {
+    // Check the class site right away instead of waiting for the next sync.
+    const { syncSource } = await import("./intake/sync");
+    for (const src of await repo.sourcesFor(s.id)) if (src.kind === a.source) await syncSource(src, now);
+    if ((await repo.getAssignment(a.id)).status === "done") return null;
+    const site = a.source === "canvas" ? "Canvas" : "Google Classroom";
+    return `Nice! It doesn't show as turned in on ${site} yet. Hit Turn in there and I'll check it off automatically, or send me a photo of the finished work.`;
+  }
+  return `Nice! Send me a photo of the finished ${a.title} (or a link to it) and I'll check it off.`;
+}
+
+/** Follow up on "done" claims that still have no proof. */
+async function proofReminders(now: Date): Promise<number> {
+  let sent = 0;
+  for (const a of await repo.allAwaitingProof()) {
+    if (!a.proofRequestedAt || a.proofReminders >= 2) continue;
+    const wait = a.proofReminders === 0 ? 45 * MINUTE : 3 * HOUR;
+    if (now.getTime() - a.proofRequestedAt.getTime() < wait) continue;
+    const s = await repo.getStudent(a.studentId);
+    const f = await repo.getFamily(s.familyId);
+    if (!canText(s, now) || inWindow(now, f.timezone, f.quietStart, f.quietEnd)) continue;
+    await repo.bumpProofReminder(a.id);
+    const how = a.source === "google_classroom" || a.source === "canvas" ? "turn it in on your class site or send a photo" : "send a photo or a link";
+    await sendToStudent(s, `Quick one: I still need proof for ${a.title}. ${how[0].toUpperCase()}${how.slice(1)} and I'll check it off. Not done yet? Reply "not yet".`, now, { reason: "proof_reminder" });
+    sent++;
+  }
+  return sent;
 }
 
 async function crisis(s: repo.Student, f: repo.Family, messageId: number, source: string, now: Date): Promise<InboundResult> {
@@ -350,8 +416,8 @@ async function crisis(s: repo.Student, f: repo.Family, messageId: number, source
 /** Called by a sync source (Classroom, Canvas) when it sees a submission turned in. */
 export async function markTurnedIn(assignmentId: number, now: Date) {
   const a = await repo.getAssignment(assignmentId);
-  if (!a || a.status !== "open") return;
-  await repo.completeAssignment(a.id, now, `${a.source}: turned in`);
+  if (!a || a.status === "done") return;
+  await repo.completeAssignment(a.id, now, `${a.source}: turned in`, "lms");
   const s = await repo.getStudent(a.studentId);
   const f = await repo.getFamily(s.familyId);
   await replan(s.id, now);
@@ -375,7 +441,8 @@ export async function handlePhoto(from: string, image: ImageInput, caption: stri
     body: caption ? `[photo] ${caption}` : "[photo]", reason: "photo", rung: null, blockId: null, createdAt: now,
   });
   const block = await repo.currentBlock(student.id, now);
-  const current = block ? await repo.getAssignment(block.assignmentId) : undefined;
+  // A photo most likely proves the task they just said was done.
+  const current = (await repo.awaitingProof(student.id))[0] ?? (block ? await repo.getAssignment(block.assignmentId) : undefined);
   const today = localParts(now, f.timezone).date;
 
   const reading = await readImage(image, { today, timezone: f.timezone, caption, currentTask: current?.title });
@@ -383,12 +450,13 @@ export async function handlePhoto(from: string, image: ImageInput, caption: stri
   let handledAs: string;
 
   if (!reading) {
-    // Offline or unreadable: treat as proof if there's a current task.
+    // AI is off (no API key) or the image couldn't be read: record the photo,
+    // but mark it unchecked so the parent can see it wasn't verified.
     if (current) {
-      await repo.completeAssignment(current.id, now, "photo (not checked)");
+      await repo.completeAssignment(current.id, now, "photo (not checked: AI is off)", "photo_unchecked");
       await replan(student.id, now);
-      reply = `Got it, checked off ${current.title}.`;
-      handledAs = "proof_accepted";
+      reply = `Got your photo for ${current.title} and checked it off. (Photo checking is off right now, so your parent will see it as unchecked.)`;
+      handledAs = "proof_unchecked";
     } else {
       reply = "I couldn't read that photo. Can you text me the assignment and when it's due?";
       handledAs = "photo_unreadable";
@@ -400,7 +468,7 @@ export async function handlePhoto(from: string, image: ImageInput, caption: stri
     reply = `Added ${res.created} new: ${names}. I'll fit them into your plan and ping you when it's time.`;
     handledAs = "photo_assignments";
   } else if (reading.kind === "completed_work" && current && reading.completed_work_matches_current_task) {
-    await repo.completeAssignment(current.id, now, `photo: ${reading.reason}`);
+    await repo.completeAssignment(current.id, now, `photo: ${reading.reason}`, "photo");
     await replan(student.id, now);
     reply = `Checked off: ${current.title}. That's how it's done.`;
     handledAs = "proof_accepted";

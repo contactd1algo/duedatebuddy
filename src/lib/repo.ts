@@ -47,9 +47,17 @@ export interface Assignment {
   link: string | null;
   dueAt: Date;
   estMinutes: number;
-  status: "open" | "done" | "dropped";
+  /**
+   * open: still to do. awaiting_proof: student says it's done, not verified yet.
+   * done: verified (see verifiedBy).
+   */
+  status: "open" | "awaiting_proof" | "done" | "dropped";
   completedAt: Date | null;
   proof: string | null;
+  proofRequestedAt: Date | null;
+  proofReminders: number;
+  /** How completion was verified: lms (turned in on Classroom/Canvas), photo, link, photo_unchecked. */
+  verifiedBy: string | null;
 }
 
 export interface Block extends BlockState {
@@ -197,12 +205,49 @@ export const openAssignments = (studentId: number) =>
 export const allAssignments = (studentId: number) =>
   q<Assignment>("SELECT * FROM assignments WHERE student_id = $1 ORDER BY due_at DESC LIMIT 100", [studentId]);
 
-export async function completeAssignment(id: number, at: Date, proof: string | null) {
-  await q("UPDATE assignments SET status = 'done', completed_at = $2, proof = COALESCE($3, proof) WHERE id = $1", [id, at, proof]);
+export type VerifiedBy = "lms" | "photo" | "link" | "photo_unchecked";
+
+export async function completeAssignment(id: number, at: Date, proof: string | null, verifiedBy: VerifiedBy) {
+  await q(
+    "UPDATE assignments SET status = 'done', completed_at = $2, proof = COALESCE($3, proof), verified_by = $4 WHERE id = $1",
+    [id, at, proof, verifiedBy],
+  );
   await q("UPDATE work_blocks SET status = 'done', next_check_at = NULL WHERE assignment_id = $1 AND status NOT IN ('done','missed')", [id]);
 }
 
 // ---- work blocks ----------------------------------------------------------
+
+/** Student says it's done: stop scheduling work, start asking for proof. */
+export async function requestProof(id: number, at: Date) {
+  await q(
+    "UPDATE assignments SET status = 'awaiting_proof', proof_requested_at = COALESCE(proof_requested_at, $2) WHERE id = $1 AND status = 'open'",
+    [id, at],
+  );
+  // Blocks already under way count as worked; future ones are no longer needed.
+  await q("DELETE FROM work_blocks WHERE assignment_id = $1 AND status = 'scheduled' AND start_at > $2", [id, at]);
+  await q("UPDATE work_blocks SET status = 'done', next_check_at = NULL WHERE assignment_id = $1 AND status NOT IN ('done','missed')", [id]);
+}
+
+/** "Not done yet": back on the plan, with at least 30 more minutes of work. */
+export async function reopenAssignment(id: number) {
+  await q(
+    `UPDATE assignments SET status = 'open', proof_requested_at = NULL, proof_reminders = 0,
+       est_minutes = GREATEST(est_minutes, (SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (end_at - start_at)) / 60), 0)::int
+         FROM work_blocks WHERE assignment_id = $1 AND status = 'done')) + 30
+     WHERE id = $1 AND status = 'awaiting_proof'`,
+    [id],
+  );
+}
+
+export const awaitingProof = (studentId: number) =>
+  q<Assignment>("SELECT * FROM assignments WHERE student_id = $1 AND status = 'awaiting_proof' ORDER BY proof_requested_at DESC", [studentId]);
+
+export const allAwaitingProof = () =>
+  q<Assignment>("SELECT * FROM assignments WHERE status = 'awaiting_proof' ORDER BY proof_requested_at");
+
+export async function bumpProofReminder(id: number) {
+  await q("UPDATE assignments SET proof_reminders = proof_reminders + 1 WHERE id = $1", [id]);
+}
 
 export async function insertBlock(b: { assignmentId: number; studentId: number; startAt: Date; endAt: Date }) {
   const [row] = await q<Block>(

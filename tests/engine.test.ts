@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { openDb, setDb, type Db } from "@/lib/db";
-import { handleInbound, replan, tick } from "@/lib/engine";
+import { handleInbound, handlePhoto, replan, tick } from "@/lib/engine";
 import { setMessenger } from "@/lib/messenger";
 import * as repo from "@/lib/repo";
 import { MINUTE } from "@/lib/time";
@@ -92,8 +92,63 @@ describe("engine (end to end, offline)", () => {
     expect(reasons).toContain("mid_check");
     expect(reasons).not.toContain("follow_up");
     expect(reasons).not.toContain("parent_alert:due_soon");
+    // Saying "done" is a claim, not completion.
     const [a] = await repo.allAssignments(s.id);
-    expect(a.status).toBe("done");
+    expect(a.status).toBe("awaiting_proof");
+  });
+
+  it("asks for proof after 'done', reminds, and only completes with evidence", async () => {
+    const s = await setup();
+    const t = new Date(start.getTime() + 40 * MINUTE);
+    const r = await handleInbound(STUDENT, "done", t);
+    expect(r.reply).toMatch(/photo/i);
+    let [a] = await repo.allAssignments(s.id);
+    expect(a.status).toBe("awaiting_proof");
+
+    // Claiming a photo without attaching one doesn't count.
+    const r2 = await handleInbound(STUDENT, "Here is a photo", new Date(t.getTime() + MINUTE));
+    expect(r2.handledAs).toBe("proof_missing");
+
+    // No proof for 45 min: the coach follows up.
+    await run(new Date(t.getTime() + 2 * MINUTE), 50);
+    expect((await repo.messagesFor(s.id)).some((m) => m.reason === "proof_reminder")).toBe(true);
+
+    // A link to the work completes it, labeled as such.
+    await handleInbound(STUDENT, "https://docs.google.com/document/d/abc", new Date(t.getTime() + 60 * MINUTE));
+    [a] = await repo.allAssignments(s.id);
+    expect(a).toMatchObject({ status: "done", verifiedBy: "link" });
+  });
+
+  it("'not yet' after claiming done puts the work back on the plan", async () => {
+    const s = await setup();
+    const t = new Date(start.getTime() + 40 * MINUTE);
+    await handleInbound(STUDENT, "done", t);
+    await handleInbound(STUDENT, "not yet, still working", new Date(t.getTime() + MINUTE));
+    const [a] = await repo.allAssignments(s.id);
+    expect(a.status).toBe("open");
+    expect((await repo.futureBlocks(s.id, t)).length).toBeGreaterThan(0);
+  });
+
+  it("a photo with AI off is accepted but marked unchecked", async () => {
+    const s = await setup();
+    const t = new Date(start.getTime() + 40 * MINUTE);
+    await handleInbound(STUDENT, "done", t);
+    const r = await handlePhoto(STUDENT, { data: "aGk=", mediaType: "image/jpeg" }, "", new Date(t.getTime() + MINUTE));
+    expect(r.handledAs).toBe("proof_unchecked");
+    const [a] = await repo.allAssignments(s.id);
+    expect(a).toMatchObject({ status: "done", verifiedBy: "photo_unchecked" });
+  });
+
+  it("offline stuck flow gives concrete steps once the student explains", async () => {
+    await setup();
+    const t = new Date(start.getTime() + 35 * MINUTE);
+    await handleInbound(STUDENT, "3", t);
+    const r = await handleInbound(STUDENT, "It asks to write the definition of enzyme", new Date(t.getTime() + MINUTE));
+    expect(r.handledAs).toBe("stuck");
+    expect(r.reply).toContain("write the definition of enzyme");
+    expect(r.reply).toMatch(/own words/);
+    const r3 = await handleInbound(STUDENT, "an enzyme speeds up reactions in the body", new Date(t.getTime() + 3 * MINUTE));
+    expect(r3.reply).toMatch(/real start/);
   });
 
   it("never texts during quiet hours", async () => {

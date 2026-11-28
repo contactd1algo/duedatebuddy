@@ -1,14 +1,33 @@
 {
   "name": "DueDateBuddy",
   "image": "mcr.microsoft.com/devcontainers/javascript-node:22",
-  "hostRequirements": { "cpus": 2 },
+  "hostRequirements": {
+    "cpus": 2
+  },
   "postCreateCommand": "npm ci && cp -n .env.example .env.local && npm run seed",
-  "postAttachCommand": { "app": "npm run dev" },
-  "forwardPorts": [3000],
+  "postAttachCommand": {
+    "app": "npm run dev"
+  },
+  "forwardPorts": [
+    3000
+  ],
   "portsAttributes": {
-    "3000": { "label": "DueDateBuddy", "onAutoForward": "openBrowser" }
+    "3000": {
+      "label": "DueDateBuddy",
+      "onAutoForward": "openBrowser"
+    }
   },
   "customizations": {
-    "codespaces": { "openFiles": ["README.md"] }
+    "codespaces": {
+      "openFiles": [
+        "README.md"
+      ]
+    }
+  },
+  "secrets": {
+    "ANTHROPIC_API_KEY": {
+      "description": "Claude API key. Turns on the real AI coach: tutoring when stuck, understanding free-text replies, checking proof photos. Leave blank to run with basic templates.",
+      "documentationUrl": "https://platform.claude.com/settings/keys"
+    }
   }
 }

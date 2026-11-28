@@ -123,7 +123,7 @@ describe("ingest pipeline", () => {
     const second = await ingest(s.id, "canvas", [{ ...item, submitted: true }], now);
     expect(second).toMatchObject({ created: 0, updated: 1, turnedIn: 1 });
     const [a] = await repo.allAssignments(s.id);
-    expect(a.status).toBe("done");
+    expect(a).toMatchObject({ status: "done", verifiedBy: "lms" });
     expect((await repo.blocksForStudent(s.id, now)).every((b) => b.status === "done")).toBe(true);
   });
 });

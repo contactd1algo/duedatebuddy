@@ -31,7 +31,7 @@ export async function ingest(studentId: number, source: string, items: IntakeIte
       estMinutes: it.estMinutes,
     });
     created ? out.created++ : out.updated++;
-    if (it.submitted && assignment.status === "open") {
+    if (it.submitted && assignment.status !== "done") {
       await markTurnedIn(assignment.id, now);
       out.turnedIn++;
     }

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { advanceSimClock, now, resetSimClock } from "@/lib/clock";
-import { handleInbound, tick } from "@/lib/engine";
+import { handleInbound, handlePhoto, tick } from "@/lib/engine";
 import * as repo from "@/lib/repo";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +16,7 @@ export async function GET(req: Request) {
   const f = await repo.getFamily(s.familyId);
   return NextResponse.json({
     now: at,
+    aiEnabled: Boolean(process.env.ANTHROPIC_API_KEY),
     timezone: f.timezone,
     studentId: s.id,
     students: students.map((x) => ({ id: x.id, name: x.name })),
@@ -27,7 +28,19 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   if (process.env.SIM_MODE !== "1") return NextResponse.json({ error: "SIM_MODE off" }, { status: 404 });
-  const body = (await req.json()) as { action: string; studentId?: number; text?: string; minutes?: number };
+  const body = (await req.json()) as {
+    action: string;
+    studentId?: number;
+    text?: string;
+    minutes?: number;
+    data?: string;
+    mediaType?: "image/jpeg" | "image/png" | "image/gif" | "image/webp";
+  };
+
+  if (body.action === "photo" && body.studentId && body.data && body.mediaType) {
+    const s = await repo.getStudent(body.studentId);
+    return NextResponse.json(await handlePhoto(s.phone, { data: body.data, mediaType: body.mediaType }, body.text ?? "", await now()));
+  }
 
   if (body.action === "reply" && body.studentId && body.text) {
     const s = await repo.getStudent(body.studentId);

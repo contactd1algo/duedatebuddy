@@ -4,9 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 interface Msg { id: number; direction: "in" | "out"; audience: "student" | "parent"; body: string; reason: string | null; createdAt: string }
 interface Blk { id: number; assignmentId: number; startAt: string; endAt: string; status: string; rung: number }
-interface Asg { id: number; title: string; course: string | null; dueAt: string; status: string }
+interface Asg { id: number; title: string; course: string | null; dueAt: string; status: string; verifiedBy: string | null }
+
+const VERIFIED: Record<string, string> = {
+  lms: "turned in (class site)",
+  photo: "done (photo checked)",
+  link: "done (link sent)",
+  photo_unchecked: "done (photo, not checked)",
+};
+function statusLabel(a: Pick<Asg, "status" | "verifiedBy">) {
+  if (a.status === "awaiting_proof") return "says done, needs proof";
+  if (a.status === "done") return VERIFIED[a.verifiedBy ?? ""] ?? "done";
+  return a.status;
+}
 interface State {
   now: string;
+  aiEnabled?: boolean;
   timezone?: string;
   studentId?: number;
   students: { id: number; name: string }[];
@@ -40,6 +53,23 @@ export default function Simulator() {
     } finally {
       setBusy(false);
     }
+  }
+
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  /** Downscale on the device (max 1600px JPEG) so phone photos stay small. */
+  async function sendPhoto(file: File) {
+    if (!studentId) return;
+    const img = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.width * scale);
+    canvas.height = Math.round(img.height * scale);
+    canvas.getContext("2d")!.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const data = canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+    const caption = text;
+    setText("");
+    await post({ action: "photo", studentId, data, mediaType: "image/jpeg", text: caption });
   }
 
   const send = (t: string) => {
@@ -77,12 +107,32 @@ export default function Simulator() {
           <button className="secondary" disabled={busy} onClick={() => send("done")}>done</button>
         </div>
         <form className="compose" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void sendPhoto(f);
+              e.target.value = "";
+            }}
+          />
+          <button type="button" className="secondary" disabled={busy} onClick={() => fileRef.current?.click()} aria-label="Send a photo">
+            Photo
+          </button>
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Text the coach…" />
           <button disabled={busy}>Send</button>
         </form>
       </div>
 
       <div style={{ flex: 1, minWidth: 300 }}>
+        {!state.aiEnabled && (
+          <div className="card" style={{ borderColor: "var(--warn)", marginBottom: 16 }}>
+            <strong>AI coach is off.</strong> No Claude API key is set, so the coach uses basic templates: it can&apos;t
+            really tutor, and photos aren&apos;t checked. Add an <code>ANTHROPIC_API_KEY</code> to turn it on (see README).
+          </div>
+        )}
         <div className="card">
           <div className="row" style={{ justifyContent: "space-between" }}>
             <div>
@@ -128,7 +178,7 @@ export default function Simulator() {
                 <tr key={a.id}>
                   <td>{fmt(a.dueAt)}</td>
                   <td>{a.course ? `${a.course}: ` : ""}{a.title}</td>
-                  <td><span className={`pill ${a.status === "done" ? "done" : ""}`}>{a.status}</span></td>
+                  <td><span className={`pill ${a.status === "done" ? "done" : a.status === "awaiting_proof" ? "pending" : ""}`}>{statusLabel(a)}</span></td>
                 </tr>
               ))}
             </tbody>

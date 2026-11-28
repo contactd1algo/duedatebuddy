@@ -15,6 +15,18 @@ import { formatLocal } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
+const VERIFIED: Record<string, string> = {
+  lms: "turned in (verified on class site)",
+  photo: "done (photo checked by AI)",
+  link: "done (link to work)",
+  photo_unchecked: "done (photo, not checked)",
+};
+function statusLabel(a: repo.Assignment) {
+  if (a.status === "awaiting_proof") return "says done, not verified";
+  if (a.status === "done") return VERIFIED[a.verifiedBy ?? ""] ?? "done";
+  return a.status;
+}
+
 export default async function FamilyPage({
   params,
   searchParams,
@@ -93,7 +105,11 @@ export default async function FamilyPage({
                         <tr key={a.id}>
                           <td>{formatLocal(a.dueAt, tz)}</td>
                           <td>{a.course ? `${a.course}: ` : ""}{a.title} <span className="muted">· {a.source.replace("_", " ")}</span></td>
-                          <td><span className={`pill ${a.status === "done" ? "done" : ""}`}>{a.status}</span></td>
+                          <td>
+                            <span className={`pill ${a.status === "done" && a.verifiedBy !== "photo_unchecked" ? "done" : a.status === "open" ? "" : "pending"}`}>
+                              {statusLabel(a)}
+                            </span>
+                          </td>
                         </tr>
                       ))}
                       {assignments.length === 0 && <tr><td colSpan={3} className="muted">Nothing yet.</td></tr>}

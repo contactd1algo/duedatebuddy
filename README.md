@@ -8,7 +8,9 @@ This is the MVP prototype. Product concept: [Persistent AI Homework Coach: Produ
 
 [![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/contactd1algo/duedatebuddy?ref=feat/mvp-prototype)
 
-Click the button, then **Create codespace**. Setup takes 2 to 3 minutes the first time; the app then opens in a new tab. Add `/simulator` to the address. Stop the codespace when you're done (github.com/codespaces) to save your free hours.
+Click the button. On the setup page, paste a Claude API key into **ANTHROPIC_API_KEY** (create one at platform.claude.com) to turn on the real AI coach, or leave it blank for basic templates. Then **Create codespace**. Setup takes 2 to 3 minutes the first time; the app then opens in a new tab. Add `/simulator` to the address. Stop the codespace when you're done (github.com/codespaces) to save your free hours.
+
+To add a key to a codespace you already made: GitHub → Settings → Codespaces → Secrets → New secret named `ANTHROPIC_API_KEY`, give it access to this repo, then stop and restart the codespace.
 
 ## Run it locally (no keys needed)
 
@@ -70,7 +72,20 @@ Adding a new LMS means writing one `SyncAdapter` (`src/lib/intake/types.ts`) tha
 
 ### Proof of completion
 
-Done means verified: the LMS reports it turned in (Classroom, Canvas), or the student texts a photo that Claude judges plausible for the task. For other sources, the student's "done" is accepted.
+"Done" from the student is a claim, not completion. The assignment moves to **says done, needs proof** and stops being scheduled, and the coach asks for evidence:
+
+| Evidence | Result shown to parent |
+| --- | --- |
+| Class site shows it turned in (Classroom, Canvas; checked right away when the student says done) | turned in (verified on class site) |
+| Photo of the finished work, checked by Claude against the task | done (photo checked by AI) |
+| Link to the work (e.g. a Google Doc) | done (link to work) |
+| Photo while AI is off | done (photo, not checked) |
+
+No proof after 45 minutes gets a reminder, and another after 3 hours. Unverified work is listed in the parent's daily digest. "Not yet" puts the assignment back on the plan with more time.
+
+### Help when stuck
+
+With Claude on, a stuck student gets real teaching: a plain-language explanation with an everyday example, a worked example of a similar problem, or where to look in their notes, then a small task ("write it in one sentence and text it to me") and specific feedback on their attempt. It never writes work they could hand in. With AI off, a simple guided flow gives concrete steps instead.
 
 ## Safety and privacy
 
@@ -99,7 +114,7 @@ See `.env.example`. Key settings:
 ## Development
 
 ```bash
-npm test          # 36 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
+npm test          # 40 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
 npm run typecheck
 npm run build
 ```
