@@ -1,7 +1,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
-import { zonedTime } from "../time";
+import { localParts, zonedTime } from "../time";
+import { parseQuickList } from "./quick";
 import type { IntakeItem } from "./types";
 import { estimateMinutes } from "./types";
 
@@ -117,4 +118,32 @@ export async function readImage(
   });
   if (res.stop_reason === "refusal") return null;
   return res.parsed_output;
+}
+
+/**
+ * Homework from anything typed or pasted: Claude when it's available, then the
+ * built-in quick-list parser ("math p.112 due tmrw"), so it works without a key.
+ * requireDue: the quick parser only keeps lines with a due day, for casual
+ * texts where "thanks!" must not become an assignment.
+ */
+export async function extractHomework(
+  text: string,
+  opts: { now: Date; timezone: string; source: string; requireDue?: boolean },
+): Promise<IntakeItem[]> {
+  const today = localParts(opts.now, opts.timezone).date;
+  let items: IntakeItem[] = [];
+  try {
+    items = await extractFromText(text, { today, timezone: opts.timezone, source: opts.source });
+  } catch (err) {
+    console.error("[intake] AI extraction failed, using quick parser", err);
+  }
+  return items.length ? items : parseQuickList(text, opts.now, opts.timezone, opts.source, { requireDue: opts.requireDue });
+}
+
+/** "Added 2: Math p.112 (Wed), Bio lab report (Fri)." */
+export function describeAdded(items: IntakeItem[], tz: string, max = 5): string {
+  const day = (d: Date) => new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "numeric", day: "numeric" }).format(d);
+  const list = items.slice(0, max).map((i) => `${i.course ? `${i.course} ` : ""}${i.title} (due ${day(i.dueAt)})`);
+  const more = items.length > max ? `, and ${items.length - max} more` : "";
+  return `${list.join(", ")}${more}`;
 }

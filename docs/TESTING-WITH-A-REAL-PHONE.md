@@ -49,11 +49,13 @@ This is how the student's replies reach the coach.
 4. Enter the 6-digit code texted to your phone. That confirms your number and creates the account.
 5. The student's phone gets a welcome text. **They must reply YES** before any reminders are sent. The dashboard shows "Waiting for ... to reply YES" until then, and you get a text when they agree.
 6. Next time, log in at `https://<your APP_URL>/login` with your number and a new texted code.
-7. Add an assignment or two on the dashboard (or connect Google Classroom / Canvas, or paste a teacher email). The coach plans work blocks right away.
+7. Add homework in the dashboard's **Add homework** box (one per line, like `math p.112 due tmrw`), connect Google Classroom ([setup guide](GOOGLE-CLASSROOM-SETUP.md)) or Canvas, or just wait: on school days the coach asks the student for the list itself. See [Adding homework without Classroom](ADDING-HOMEWORK.md). The coach plans work blocks right away.
 
 ## 6. Run the test
 
 - The coach sends a kickoff 15 minutes before homework time, then a reminder when each block starts.
+- On a school day, the kickoff text also asks for today's homework list. Answer with a list, a photo, or NONE, or ignore it and watch the two follow-ups.
+- Text homework from the parent phone too: it's added for the student, and they're told.
 - Try: ignore it (watch it follow up, then text you as the parent if the deadline is close), reply `1`, `2`, `3`, describe where you're stuck, say `done`, send a photo of finished work, text a new assignment ("chem worksheet due monday").
 - Everything sent and received shows on the dashboard's message log.
 - To test faster, add an assignment due tomorrow morning, and in Settings set school end and homework start to a few minutes from now. (On weekends only night quiet hours apply.)

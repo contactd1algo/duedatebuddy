@@ -3,9 +3,10 @@
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { now } from "@/lib/clock";
-import { replan, requestOptIn } from "@/lib/engine";
+import { markHomeworkReported, replan, requestOptIn } from "@/lib/engine";
 import * as repo from "@/lib/repo";
-import { extractFromText } from "@/lib/intake/extract";
+import { describeAdded, extractHomework, readImage, toItems } from "@/lib/intake/extract";
+import type { IntakeItem } from "@/lib/intake/types";
 import { assertPublicFeedUrl } from "@/lib/intake/safe-url";
 import { ingest, syncSource } from "@/lib/intake/sync";
 import { localParts, zonedTime } from "@/lib/time";
@@ -206,6 +207,7 @@ export async function updateSettings(form: FormData) {
   for (const s of await repo.studentsInFamily(familyId)) {
     const intensity = form.get(`intensity_${s.id}`);
     if (intensity !== null) await repo.updateStudent(s.id, { intensity: Number(intensity) });
+    if (form.get(`checkinShown_${s.id}`)) await repo.updateStudent(s.id, { checkinEnabled: form.get(`checkin_${s.id}`) === "on" });
     await replan(s.id, await now());
   }
   revalidatePath("/family");
@@ -264,16 +266,32 @@ export async function removeSourceAction(form: FormData) {
   revalidatePath("/family");
 }
 
-/** Paste anything: a teacher email, a syllabus, a list from a school portal. */
-export async function pasteAssignments(form: FormData) {
+/**
+ * The dashboard's "Add homework" box: a typed or pasted list and/or a photo or
+ * screenshot. Typed lists work without AI (quick parser); photos need Claude.
+ */
+export async function addHomework(form: FormData) {
   const f = await authorize(form);
   const s = await studentInFamily(f, form);
   const at = await now();
-  const items = await extractFromText(str(form, "text"), {
-    today: localParts(at, f.timezone).date,
-    timezone: f.timezone,
-    source: "paste",
-  });
-  await ingest(s.id, "paste", items, at);
+  const text = str(form, "text");
+  const photo = str(form, "photo");
+  if (!text && !photo) return back("/family", "Type the homework or add a photo first.");
+
+  let items: IntakeItem[] = [];
+  if (text) items = await extractHomework(text, { now: at, timezone: f.timezone, source: "parent_web" });
+  if (photo) {
+    const reading = await readImage(
+      { data: photo, mediaType: "image/jpeg" },
+      { today: localParts(at, f.timezone).date, timezone: f.timezone, caption: text },
+    );
+    if (reading?.kind === "assignment_list") items = [...items, ...toItems(reading.assignments, "parent_photo", f.timezone)];
+  }
+  if (!items.length) {
+    return back("/family", "I couldn't find homework with due days in that. Try one per line, like \"math p.112 due tmrw\".");
+  }
+  await ingest(s.id, "parent_web", items, at);
+  await markHomeworkReported(s.id, at);
   revalidatePath("/family");
+  redirect(`/family?added=${encodeURIComponent(`Added for ${s.name}: ${describeAdded(items, f.timezone)}.`)}`);
 }

@@ -2,7 +2,7 @@ import {
   addAssignment,
   addCanvasSource,
   addFeedSource,
-  pasteAssignments,
+  addHomework,
   logoutEverywhere,
   removeSourceAction,
   resendOptIn,
@@ -14,6 +14,7 @@ import { now } from "@/lib/clock";
 import * as repo from "@/lib/repo";
 import { formatLocal } from "@/lib/time";
 import { requireFamily } from "@/lib/session";
+import HomeworkBox from "./HomeworkBox";
 
 export const dynamic = "force-dynamic";
 
@@ -32,9 +33,10 @@ function statusLabel(a: repo.Assignment) {
 export default async function FamilyPage({
   searchParams,
 }: {
-  searchParams: Promise<{ welcome?: string; connected?: string; error?: string }>;
+  searchParams: Promise<{ welcome?: string; connected?: string; error?: string; added?: string }>;
 }) {
-  const { welcome, connected, error } = await searchParams;
+  const { welcome, connected, error, added } = await searchParams;
+  const aiEnabled = Boolean(process.env.ANTHROPIC_API_KEY);
   const family = await requireFamily();
 
   const at = await now();
@@ -48,6 +50,7 @@ export default async function FamilyPage({
         Times shown in {tz}. Log in any time with a code texted to your phone.
       </p>
       {error && <p className="card" style={{ color: "var(--bad)" }}>{error}</p>}
+      {added && <p className="card" style={{ borderColor: "var(--good, #2a7)" }}>{added} The plan is updated.</p>}
       {welcome && (
         <p className="card">
           You&apos;re set up and your number is confirmed. We texted your student a welcome message: reminders start as
@@ -118,21 +121,31 @@ export default async function FamilyPage({
                 </div>
 
                 <div className="card">
-                  <strong>Add an assignment</strong>
-                  <form action={addAssignment}>
-                    {studentFields}
-                    <label>Title</label>
-                    <input name="title" required placeholder="Chapter 5 reading notes" />
-                    <label>Class</label>
-                    <input name="course" placeholder="History" />
-                    <div className="row">
-                      <div style={{ flex: 1 }}><label>Due date</label><input name="dueDate" type="date" required /></div>
-                      <div style={{ flex: 1 }}><label>Due time</label><input name="dueTime" type="time" defaultValue="08:00" /></div>
-                    </div>
-                    <label>Estimated minutes</label>
-                    <input name="estMinutes" type="number" defaultValue={45} min={10} max={600} />
-                    <button type="submit" style={{ marginTop: 12 }}>Add and plan</button>
-                  </form>
+                  <strong>Add homework</strong>{" "}
+                  <span className="muted">fastest way when Classroom isn&apos;t connected</span>
+                  <HomeworkBox studentId={s.id} studentName={s.name} action={addHomework} aiEnabled={aiEnabled} />
+                  <details style={{ marginTop: 12 }}>
+                    <summary className="muted">Add one with an exact date and time</summary>
+                    <form action={addAssignment}>
+                      {studentFields}
+                      <label>Title</label>
+                      <input name="title" required placeholder="Chapter 5 reading notes" />
+                      <label>Class</label>
+                      <input name="course" placeholder="History" />
+                      <div className="row">
+                        <div style={{ flex: 1 }}><label>Due date</label><input name="dueDate" type="date" required /></div>
+                        <div style={{ flex: 1 }}><label>Due time</label><input name="dueTime" type="time" defaultValue="08:00" /></div>
+                      </div>
+                      <label>Estimated minutes</label>
+                      <input name="estMinutes" type="number" defaultValue={45} min={10} max={600} />
+                      <button type="submit" style={{ marginTop: 12 }}>Add and plan</button>
+                    </form>
+                  </details>
+                  <p className="muted" style={{ marginTop: 12 }}>
+                    You can also text homework or a photo of it to the coach number from your phone
+                    {students.length > 1 ? ` (start with the name, like "${s.name}: math p.112 due tmrw")` : ""}. {s.name} gets
+                    asked for the day&apos;s list every school day{s.checkinEnabled ? "" : " (turned off in Settings)"}.
+                  </p>
                 </div>
               </div>
 
@@ -196,15 +209,6 @@ export default async function FamilyPage({
                     <button type="submit" style={{ marginTop: 12 }}>Add feed</button>
                   </form>
                 </div>
-                <div className="card">
-                  <strong>Paste anything</strong>
-                  <p className="muted">A teacher email, a syllabus, a list from the school portal. The coach pulls out assignments and due dates.</p>
-                  <form action={pasteAssignments}>
-                    {studentFields}
-                    <textarea name="text" rows={5} required placeholder="Due Friday: Gatsby ch. 6 response..." />
-                    <button type="submit" style={{ marginTop: 12 }}>Find assignments</button>
-                  </form>
-                </div>
               </div>
 
               <h2>Plan</h2>
@@ -234,7 +238,11 @@ export default async function FamilyPage({
                     {messages.map((m) => (
                       <tr key={m.id}>
                         <td style={{ whiteSpace: "nowrap" }}>{formatLocal(m.createdAt, tz)}</td>
-                        <td>{m.direction === "in" ? s.name : m.audience === "parent" ? "Coach → you" : "Coach"}</td>
+                        <td>
+                          {m.channel === "email" ? "Email in"
+                            : m.direction === "in" ? (m.audience === "parent" ? "You" : s.name)
+                            : m.audience === "parent" ? "Coach → you" : "Coach"}
+                        </td>
                         <td>{m.body}{m.reason && <span className="muted"> · {m.reason}</span>}</td>
                       </tr>
                     ))}
@@ -258,6 +266,11 @@ export default async function FamilyPage({
         </div>
         {students.map((s) => (
           <div key={s.id}>
+            <input type="hidden" name={`checkinShown_${s.id}`} value="1" />
+            <label className="check">
+              <input type="checkbox" name={`checkin_${s.id}`} defaultChecked={s.checkinEnabled} />
+              Ask {s.name} for the homework list every school day (with up to 2 follow-ups)
+            </label>
             <label>Follow-up intensity for {s.name}</label>
             <select name={`intensity_${s.id}`} defaultValue={String(s.intensity)}>
               <option value="0">Light (earned autonomy, slower follow-ups)</option>

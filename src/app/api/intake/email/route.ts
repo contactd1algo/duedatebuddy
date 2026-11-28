@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
 import { now } from "@/lib/clock";
-import { extractFromText } from "@/lib/intake/extract";
+import { extractHomework } from "@/lib/intake/extract";
 import { ingest } from "@/lib/intake/sync";
 import * as repo from "@/lib/repo";
-import { localParts } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
 
@@ -41,11 +40,23 @@ export async function POST(req: Request) {
 
   const family = await repo.getFamily(student.familyId);
   const at = await now();
-  const items = await extractFromText(`Subject: ${subject}\n\n${text}`, {
-    today: localParts(at, family.timezone).date,
+  const items = await extractHomework(`Subject: ${subject}\n\n${text}`, {
+    now: at,
     timezone: family.timezone,
     source: "email",
+    requireDue: true,
   });
+  if (!items.length) {
+    // Keep emails with no homework visible on the dashboard. This is also
+    // where Gmail's "confirm forwarding" code shows up when a parent sets up
+    // auto-forwarding of Classroom guardian summaries.
+    await repo.logMessage({
+      studentId: student.id, direction: "in", audience: "parent", channel: "email",
+      body: `${subject}: ${text.replace(/\s+/g, " ").slice(0, 600)}`, reason: "email:no_homework",
+      rung: null, blockId: null, createdAt: at,
+    });
+    return NextResponse.json({ ok: true, created: 0, updated: 0, turnedIn: 0 });
+  }
   const res = await ingest(student.id, "email", items, at);
   return NextResponse.json({ ok: true, ...res });
 }

@@ -59,14 +59,17 @@ Any reply resets to rung 0. Snoozes are capped (2 per block, 45 min max). A miss
 
 | Source | How | Knows "turned in"? |
 | --- | --- | --- |
-| Google Classroom | OAuth, read-only scopes | yes |
+| Daily check-in | on school days the coach asks for the homework list and follows up twice; answers by text or photo | n/a |
+| Google Classroom | OAuth, read-only scopes ([setup guide](docs/GOOGLE-CLASSROOM-SETUP.md)) | yes |
 | Canvas | student access token, Planner API | yes |
 | Any calendar feed | paste the webcal/https link (Schoology, Blackboard, Brightspace, Moodle, PowerSchool, Canvas, Teams, Google Calendar) | no |
-| Photo or screenshot | text it to the coach: planner page, syllabus, whiteboard, school app screenshot | n/a |
+| Photo or screenshot | text it to the coach (student or parent): planner page, syllabus, whiteboard, Classroom to-do screenshot | n/a |
+| Parent texts | parent texts or forwards homework to the coach number; the student is told what was added | n/a |
 | Forwarded email | `hw+<code>@INTAKE_EMAIL_DOMAIN` (Postmark or SendGrid inbound) | n/a |
-| Paste box | dashboard: paste a teacher email, syllabus, portal list | n/a |
-| Plain text | "bio lab due fri, math 4.3 tmrw" | n/a |
-| Web form | dashboard | n/a |
+| Add homework box | dashboard: type a list, paste a teacher email, or add a photo | n/a |
+| Plain text | one per line, "bio lab due fri" / "math 4.3 tmrw"; works without AI | n/a |
+
+Schools often block outside apps from student Google accounts, so the app never depends on Classroom: see [Adding homework without Classroom](docs/ADDING-HOMEWORK.md).
 
 Adding a new LMS means writing one `SyncAdapter` (`src/lib/intake/types.ts`) that returns `IntakeItem`s. Everything flows through `ingest()`, which dedupes by source and id, closes submitted work, and replans.
 
@@ -118,7 +121,7 @@ See `.env.example`. Key settings:
 - `SIM_MODE=1`: no real texts; enables `/simulator` and its clock controls.
 - `ANTHROPIC_API_KEY`, `COACH_MODEL` (default `claude-opus-5-5`, with server-side refusal fallbacks enabled). For lower cost at scale, set `COACH_MODEL=claude-haiku-5-5` and compare message quality.
 - `TWILIO_*`: set the messaging webhook to `/api/twilio/inbound`. Signatures are validated.
-- `GOOGLE_CLIENT_ID/SECRET`: OAuth redirect `/api/google/callback`.
+- `GOOGLE_CLIENT_ID/SECRET`: OAuth redirect `/api/google/callback`. Step by step: [docs/GOOGLE-CLASSROOM-SETUP.md](docs/GOOGLE-CLASSROOM-SETUP.md).
 - `INTAKE_EMAIL_DOMAIN/SECRET`: forwarding-address intake.
 - `CRON_SECRET`: protects `/api/cron/tick`. `vercel.json` runs it every minute; elsewhere use `npm run worker`.
 - `SMS_ALLOWLIST`: comma-separated numbers. When set, texts, calls and login codes to any other number are dropped. Use it for every real-phone test, and include the parent's number so the login code arrives.
@@ -133,7 +136,7 @@ See `.env.example`. Key settings:
 ## Development
 
 ```bash
-npm test          # 57 tests: ladder, planner, time zones, safety, intake parsers, login and opt-in, end-to-end engine
+npm test          # 69 tests: ladder, planner, time zones, safety, intake parsers, homework check-in, login and opt-in, end-to-end engine
 npm run typecheck
 npm run build
 ```

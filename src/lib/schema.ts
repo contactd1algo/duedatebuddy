@@ -148,6 +148,13 @@ CREATE TABLE IF NOT EXISTS sessions (
   created_at TIMESTAMPTZ NOT NULL
 );
 
+-- Daily homework check-in: the coach asks for the homework list every school day.
+ALTER TABLE students ADD COLUMN IF NOT EXISTS checkin_enabled BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS checkin_asked_at TIMESTAMPTZ;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS checkin_answered_at TIMESTAMPTZ;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS checkin_answer TEXT;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS checkin_reminders INTEGER NOT NULL DEFAULT 0;
+
 CREATE TABLE IF NOT EXISTS oauth_states (
   state_hash TEXT PRIMARY KEY,
   family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,

@@ -4,7 +4,9 @@ import { CONCERN_REPLY_SUFFIX, CRISIS_REPLY, keywordRisk, maxRisk } from "./coac
 import { templateFor } from "./coach/templates";
 import { getMessenger } from "./messenger";
 import { planBlocks } from "./planner";
-import { extractFromText, readImage, toItems, type ImageInput } from "./intake/extract";
+import { describeAdded, extractHomework, readImage, toItems, type ImageInput } from "./intake/extract";
+import { parseQuickList } from "./intake/quick";
+import type { IntakeItem } from "./intake/types";
 import { ingest } from "./intake/sync";
 import * as repo from "./repo";
 import { isQuiet, quietEndsAt } from "./quiet";
@@ -149,6 +151,7 @@ export async function tick(now: Date): Promise<TickResult> {
   }
 
   sent += await proofReminders(now);
+  sent += await checkinReminders(now);
 
   const blocks = await repo.blocksDue(now);
   const cache = new Map<number, { s: repo.Student; f: repo.Family }>();
@@ -228,17 +231,74 @@ async function maybeKickoff(s: repo.Student, f: repo.Family, now: Date): Promise
   const today = (await repo.blocksForStudent(s.id, now)).filter(
     (b) => b.startAt <= dayEnd && b.status !== "done" && b.status !== "missed",
   );
-  if (today.length === 0) return 0;
-  const lines: string[] = [];
-  for (const b of today.slice(0, 4)) {
-    const a = await repo.getAssignment(b.assignmentId);
-    lines.push(`${formatLocal(b.startAt, f.timezone).replace(/^\w+ /, "")} ${a.course ? `${a.course} ` : ""}${a.title}`);
+  // School days also get the homework check-in, so the list never depends on
+  // the student remembering to report it.
+  const checkin = s.checkinEnabled && local.weekday >= 1 && local.weekday <= 5;
+  if (today.length === 0 && !checkin) return 0;
+
+  let body = "";
+  if (today.length) {
+    const lines: string[] = [];
+    for (const b of today.slice(0, 4)) {
+      const a = await repo.getAssignment(b.assignmentId);
+      lines.push(`${formatLocal(b.startAt, f.timezone).replace(/^\w+ /, "")} ${a.course ? `${a.course} ` : ""}${a.title}`);
+    }
+    const first = await repo.getAssignment(today[0].assignmentId);
+    const cc = await coachContext(s, f, first);
+    body = await composeMessage("kickoff", { ...cc, title: lines.join("; ") });
   }
-  const first = await repo.getAssignment(today[0].assignmentId);
-  const cc = await coachContext(s, f, first);
-  const body = await composeMessage("kickoff", { ...cc, title: lines.join("; ") });
-  await sendToStudent(s, body, now, { reason: "kickoff" });
+  if (checkin) {
+    const synced = (await repo.sourcesFor(s.id)).length > 0;
+    body = body ? `${body}\n\n${checkinAsk(s, synced)}` : `Hi ${s.name}! ${checkinAsk(s, synced)}`;
+    await repo.updateStudent(s.id, { checkinAskedAt: now, checkinReminders: 0, checkinAnswer: null });
+  }
+  await sendToStudent(s, body, now, { reason: today.length ? (checkin ? "kickoff:checkin" : "kickoff") : "checkin" });
   return 1;
+}
+
+// --------------------------------------------------------- daily check-in --
+
+function checkinAsk(s: repo.Student, synced: boolean) {
+  const q = synced ? "Any homework today that isn't on your class site?" : "What homework did you get today?";
+  return `${q} Text it, one per line (like "math p.112 due tmrw"), or send a photo of your planner, the board, or your Classroom to-do screen. Reply NONE if there's nothing new.`;
+}
+
+function checkinPending(s: repo.Student, now: Date, tz: string) {
+  if (!s.checkinAskedAt) return false;
+  if (localParts(s.checkinAskedAt, tz).date !== localParts(now, tz).date) return false;
+  return !s.checkinAnsweredAt || s.checkinAnsweredAt < s.checkinAskedAt;
+}
+
+async function answerCheckin(s: repo.Student, f: repo.Family, now: Date, answer: "added" | "none") {
+  if (checkinPending(s, now, f.timezone)) await repo.updateStudent(s.id, { checkinAnsweredAt: now, checkinAnswer: answer });
+}
+
+/** Homework added by the parent on the dashboard also answers today's check-in. */
+export async function markHomeworkReported(studentId: number, now: Date) {
+  const s = await repo.getStudent(studentId);
+  await answerCheckin(s, await repo.getFamily(s.familyId), now, "added");
+}
+
+/** Follow-ups when the check-in goes unanswered: after 45 minutes and after 2 hours, then the parent digest says so. */
+async function checkinReminders(now: Date): Promise<number> {
+  let sent = 0;
+  for (const s of await repo.listStudents()) {
+    if (!s.checkinEnabled || s.checkinReminders >= 2) continue;
+    const f = await repo.getFamily(s.familyId);
+    if (!checkinPending(s, now, f.timezone) || !canText(s, now) || isQuiet(now, f)) continue;
+    const wait = s.checkinReminders === 0 ? 45 * MINUTE : 2 * HOUR;
+    if (now.getTime() - s.checkinAskedAt!.getTime() < wait) continue;
+    // Don't talk over a work-block ladder that's in progress.
+    if (await repo.hasLiveBlock(s.id, 0)) continue;
+    const body =
+      s.checkinReminders === 0
+        ? "Quick one: what homework did you get today? Text it or snap a photo of your planner. Reply NONE if nothing's new."
+        : `Last ask for today: send your homework list, or NONE. If I don't hear back I'll let ${f.parentName} know in tonight's summary.`;
+    await sendToStudent(s, body, now, { reason: "checkin:reminder" });
+    await repo.updateStudent(s.id, { checkinReminders: s.checkinReminders + 1 });
+    sent++;
+  }
+  return sent;
 }
 
 async function maybeDigest(s: repo.Student, f: repo.Family, now: Date): Promise<number> {
@@ -258,6 +318,10 @@ async function maybeDigest(s: repo.Student, f: repo.Family, now: Date): Promise<
   const parts = [`DueDateBuddy daily for ${s.name}:`];
   parts.push(doneToday.length ? `Finished: ${doneToday.map((a) => a.title).join(", ")}.` : "Nothing turned in today.");
   parts.push(`Work blocks: ${worked} done, ${missed} missed.`);
+  if (s.checkinEnabled && s.checkinAskedAt && localParts(s.checkinAskedAt, f.timezone).date === local.date) {
+    if (checkinPending(s, now, f.timezone)) parts.push(`Didn't send today's homework list (asked ${1 + s.checkinReminders}x). You can text it to this number.`);
+    else if (s.checkinAnswer === "none") parts.push("Said there was no new homework today.");
+  }
   const unverified = all.filter((a) => a.status === "awaiting_proof");
   if (unverified.length) parts.push(`Says done, not verified yet: ${unverified.map((a) => a.title).join(", ")}.`);
   if (dueSoon.length) parts.push(`Due in 48h: ${dueSoon.map((a) => `${a.title} (${formatLocal(a.dueAt, f.timezone)})`).join(", ")}.`);
@@ -276,10 +340,7 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
   const text = body.trim();
   const { student, family } = await repo.findByPhone(from);
 
-  if (!student && family) {
-    // Parent texts are logged for the first student; the parent dashboard is the main parent surface.
-    return { handledAs: "parent_message" };
-  }
+  if (!student && family) return handleParentText(family, text, now);
   if (!student) return { handledAs: "unknown_number" };
   const s = student;
   const f = await repo.getFamily(s.familyId);
@@ -352,22 +413,43 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
     return { reply, handledAs: "reopened" };
   }
 
+  // Daily check-in answered with "nothing".
+  const pending = checkinPending(s, now, f.timezone);
+  if (pending && /^(none|nothing|no|nope|nah|no homework|no hw|nothing new|nothing today|all done|n\/a)[.!]*$/i.test(text)) {
+    await answerCheckin(s, f, now, "none");
+    const reply = "Got it, nothing new today. Thanks!";
+    await sendToStudent(s, reply, now, { reason: "checkin:none" });
+    return { reply, handledAs: "checkin_none" };
+  }
+
   const it = await interpretReply(text, cc, localParts(now, f.timezone).date);
   const risk = maxRisk(kw, it.risk);
   if (risk === "crisis") return crisis(s, f, inbound.id, "model", now);
   if (risk === "concern") await repo.logRisk(s.id, inbound.id, "concern", kw === "concern" ? "keywords" : "model");
 
   let reply = it.reply;
+  // Homework typed as a list. With AI on, Claude spots it (new_assignment).
+  // Offline, the quick parser takes lines with a due day, or any lines right
+  // after the check-in question.
+  let homework: IntakeItem[] = [];
   if (it.intent === "new_assignment") {
-    // A text can hold several assignments ("bio lab fri, math 4.3 tmrw").
-    const today = localParts(now, f.timezone).date;
-    let items = process.env.ANTHROPIC_API_KEY
-      ? await extractFromText(text, { today, timezone: f.timezone, source: "sms" })
-      : [];
-    if (!items.length && it.new_assignment) {
-      items = toItems([{ ...it.new_assignment, est_minutes: null, notes: null }], "sms", f.timezone);
+    homework = await extractHomework(text, { now, timezone: f.timezone, source: "sms", requireDue: !pending });
+    if (!homework.length && it.new_assignment) {
+      homework = toItems([{ ...it.new_assignment, est_minutes: null, notes: null }], "sms", f.timezone);
     }
-    if (items.length) await ingest(s.id, "sms", items, now);
+  } else if (!process.env.ANTHROPIC_API_KEY && ["other", "question", "progress"].includes(it.intent)) {
+    const askedJustNow = pending && (cc.lastCoachReason ?? "").includes("checkin");
+    homework = parseQuickList(text, now, f.timezone, "sms", { requireDue: !askedJustNow });
+  }
+  if (homework.length) {
+    await ingest(s.id, "sms", homework, now);
+    await answerCheckin(s, f, now, "added");
+    reply = `Added ${homework.length}: ${describeAdded(homework, f.timezone)}. I'll fit ${homework.length === 1 ? "it" : "them"} into your plan. Anything else? Send it, or a photo.`;
+    if (risk === "concern") reply = `${reply}${CONCERN_REPLY_SUFFIX}`;
+    await sendToStudent(s, reply, now, { reason: "reply:new_assignment" });
+    return { reply, handledAs: "new_assignment" };
+  } else if (it.intent === "new_assignment") {
+    reply = "I couldn't tell what's due when. Send one per line with the day, like \"math p.112 due tmrw\", or a photo of the list.";
   } else {
     if (block && it.intent !== "done") {
       const effect =
@@ -393,6 +475,76 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
   const reason = it.intent === "stuck" && cc.lastCoachReason === "reply:stuck" ? "reply:stuck_step" : `reply:${it.intent}`;
   await sendToStudent(s, reply, now, { reason, blockId: block?.id ?? null });
   return { reply, handledAs: it.intent };
+}
+
+// ------------------------------------------------- parent texts and photos --
+
+/**
+ * Parents can text homework (or forward a teacher's message) to the coach
+ * number. With more than one student, start with the name: "Maya: math p.112 due tmrw".
+ */
+async function parentTarget(family: repo.Family, text: string) {
+  const students = await repo.studentsInFamily(family.id);
+  for (const st of students) {
+    const m = text.match(new RegExp(`^\\s*${st.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[\\s:,-]*`, "i"));
+    if (m) return { student: st, rest: text.slice(m[0].length) };
+  }
+  return { student: students.length === 1 ? students[0] : undefined, rest: text };
+}
+
+async function addFromParent(family: repo.Family, s: repo.Student, items: IntakeItem[], source: string, now: Date) {
+  await ingest(s.id, source, items, now);
+  await answerCheckin(s, family, now, "added");
+  const list = describeAdded(items, family.timezone);
+  const reply = `Added for ${s.name}: ${list}. I'll plan the work and remind ${s.name} when it's time.`;
+  await sendToParent(s, family, reply, now, { reason: "parent:added" });
+  // Transparency: the student sees what was added and by whom.
+  if (canText(s, now) && !isQuiet(now, family)) {
+    await sendToStudent(s, `${family.parentName} added homework: ${list}. I'll remind you when it's time.`, now, { reason: "parent:added_notice" });
+  }
+  return reply;
+}
+
+async function handleParentText(family: repo.Family, text: string, now: Date): Promise<InboundResult> {
+  const { student, rest } = await parentTarget(family, text);
+  if (!student) {
+    const names = (await repo.studentsInFamily(family.id)).map((x) => x.name).join(" or ");
+    const reply = `Which student is this for? Start with the name, like "${names.split(" or ")[0]}: math p.112 due tmrw".`;
+    await getMessenger().sms(family.parentPhone, reply);
+    return { reply, handledAs: "parent_which_student" };
+  }
+  await repo.logMessage({
+    studentId: student.id, direction: "in", audience: "parent", channel: process.env.SIM_MODE === "1" ? "sim" : "sms",
+    body: text, reason: "parent", rung: null, blockId: null, createdAt: now,
+  });
+  if (/^(stop|start|unstop|help)$/i.test(text.trim())) return { handledAs: "parent_keyword" };
+
+  const items = await extractHomework(rest, { now, timezone: family.timezone, source: "parent_sms", requireDue: true });
+  if (items.length) return { reply: await addFromParent(family, student, items, "parent_sms", now), handledAs: "parent_added" };
+  const reply =
+    `I didn't find homework in that. Send one per line with the due day, like "math p.112 due tmrw", ` +
+    `or text a photo or screenshot of the list. Your dashboard has everything else.`;
+  await sendToParent(student, family, reply, now, { reason: "parent:unrecognized" });
+  return { reply, handledAs: "parent_unrecognized" };
+}
+
+async function handleParentPhoto(family: repo.Family, image: ImageInput, caption: string, now: Date): Promise<InboundResult> {
+  const { student, rest } = await parentTarget(family, caption);
+  if (!student) return handleParentText(family, caption || "(photo)", now);
+  await repo.logMessage({
+    studentId: student.id, direction: "in", audience: "parent", channel: "mms",
+    body: caption ? `[photo] ${caption}` : "[photo]", reason: "parent:photo", rung: null, blockId: null, createdAt: now,
+  });
+  const reading = await readImage(image, { today: localParts(now, family.timezone).date, timezone: family.timezone, caption: rest });
+  if (reading?.kind === "assignment_list" && reading.assignments.length) {
+    const items = toItems(reading.assignments, "parent_photo", family.timezone);
+    if (items.length) return { reply: await addFromParent(family, student, items, "parent_photo", now), handledAs: "parent_added" };
+  }
+  const reply = reading
+    ? "I couldn't find assignments with due dates in that photo. Try a clearer shot, or type them one per line."
+    : "I can't read photos right now (AI is off). Type the homework one per line, like \"math p.112 due tmrw\".";
+  await sendToParent(student, family, reply, now, { reason: "parent:photo_unreadable" });
+  return { reply, handledAs: "parent_photo_unreadable" };
 }
 
 /**
@@ -468,7 +620,8 @@ export type { Purpose };
  * syllabus, whiteboard, screenshot of a school app) or proof of finished work.
  */
 export async function handlePhoto(from: string, image: ImageInput, caption: string, now: Date): Promise<InboundResult> {
-  const { student } = await repo.findByPhone(from);
+  const { student, family } = await repo.findByPhone(from);
+  if (!student && family) return handleParentPhoto(family, image, caption, now);
   if (!student) return { handledAs: "unknown_number" };
   if (!student.smsOptInAt) return handleInbound(from, caption || "(photo)", now);
   const f = await repo.getFamily(student.familyId);
@@ -499,9 +652,9 @@ export async function handlePhoto(from: string, image: ImageInput, caption: stri
     }
   } else if (reading.kind === "assignment_list" && reading.assignments.length) {
     const items = toItems(reading.assignments, "photo", f.timezone);
-    const res = await ingest(student.id, "photo", items, now);
-    const names = items.slice(0, 4).map((i) => i.title).join(", ");
-    reply = `Added ${res.created} new: ${names}. I'll fit them into your plan and ping you when it's time.`;
+    await ingest(student.id, "photo", items, now);
+    await answerCheckin(student, f, now, "added");
+    reply = `Added ${items.length}: ${describeAdded(items, f.timezone)}. I'll fit them into your plan and ping you when it's time.`;
     handledAs = "photo_assignments";
   } else if (reading.kind === "completed_work" && current && reading.completed_work_matches_current_task) {
     await repo.completeAssignment(current.id, now, `photo: ${reading.reason}`, "photo");

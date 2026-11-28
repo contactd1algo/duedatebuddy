@@ -32,6 +32,13 @@ export interface Student {
   smsOptedOutAt: Date | null;
   /** When the YES/STOP welcome text was last sent. */
   optInRequestedAt: Date | null;
+  /** Daily homework check-in ("what homework did you get today?"). */
+  checkinEnabled: boolean;
+  checkinAskedAt: Date | null;
+  checkinAnsweredAt: Date | null;
+  /** How the last check-in was answered: added (homework came in) or none. */
+  checkinAnswer: string | null;
+  checkinReminders: number;
   coachStyle: string;
   intensity: number;
   pausedUntil: Date | null;
@@ -156,6 +163,7 @@ export async function findByPhone(phone: string): Promise<{ student?: Student; f
 const STUDENT_COLS = new Set([
   "name", "phone", "coachStyle", "intensity", "pausedUntil",
   "lastKickoffOn", "lastDigestOn", "smsOptInAt", "smsOptedOutAt", "studentAgreedAt", "optInRequestedAt",
+  "checkinEnabled", "checkinAskedAt", "checkinAnsweredAt", "checkinAnswer", "checkinReminders",
 ]);
 const FAMILY_COLS = new Set(["timezone", "quietStart", "quietEnd", "schoolEnd", "kickoffTime", "digestTime", "parentEmail", "parentConsentAt", "phoneVerifiedAt"]);
 

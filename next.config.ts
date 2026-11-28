@@ -8,7 +8,8 @@ const nextConfig: NextConfig = {
   serverExternalPackages: ["@electric-sql/pglite"],
   allowedDevOrigins: ["*.app.github.dev"],
   experimental: {
-    serverActions: { allowedOrigins: codespaceOrigins },
+    // Photos are downscaled in the browser, but leave room for a large screenshot.
+    serverActions: { allowedOrigins: codespaceOrigins, bodySizeLimit: "6mb" },
   },
   // Basic hardening on every page, wherever the app is hosted.
   async headers() {

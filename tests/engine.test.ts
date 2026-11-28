@@ -62,7 +62,7 @@ describe("engine (end to end, offline)", () => {
     await run(start, 4 * 60);
     const msgs = await repo.messagesFor(s.id);
     const reasons = msgs.map((m) => `${m.audience}:${m.reason}`);
-    expect(reasons).toContain("student:kickoff");
+    expect(reasons).toContain("student:kickoff:checkin"); // weekday kickoff includes the homework check-in
     expect(reasons).toContain("student:reminder");
     expect(reasons).toContain("student:follow_up");
     const firstBlock = msgs.find((m) => m.reason === "reminder")!.blockId;
