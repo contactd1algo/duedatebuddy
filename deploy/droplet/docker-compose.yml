@@ -1,0 +1,33 @@
+name: duedatebuddy
+# DueDateBuddy on one server: the app (with its scheduler and embedded
+# database) behind Caddy, which gets HTTPS certificates automatically.
+#   cp .env.example .env   # fill it in
+#   docker compose up -d --build
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      RUN_SCHEDULER: "1"
+      DATABASE_URL: "" # embedded database in the volume below
+    volumes:
+      - appdata:/app/.data
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+    depends_on:
+      - app
+
+volumes:
+  appdata:
+  caddydata:

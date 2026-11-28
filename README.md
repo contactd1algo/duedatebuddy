@@ -114,7 +114,9 @@ See `.env.example`. Key settings:
 
 ## Hosting
 
-`render.yaml` deploys the app, the every-minute worker and Postgres on Render at fixed monthly prices (Render → New → Blueprint). Step-by-step guide for a first test with a real phone: [docs/TESTING-WITH-A-REAL-PHONE.md](docs/TESTING-WITH-A-REAL-PHONE.md).
+**DigitalOcean Droplet (one $6 server, fixed price):** see [deploy/droplet/README.md](deploy/droplet/README.md). Docker Compose runs the app with its built-in scheduler (`RUN_SCHEDULER=1`) and embedded database, behind Caddy for automatic HTTPS, plus a nightly backup script.
+
+**Render:** `render.yaml` deploys the app, the every-minute worker and Postgres on Render at fixed monthly prices (Render → New → Blueprint). Step-by-step guide for a first test with a real phone: [docs/TESTING-WITH-A-REAL-PHONE.md](docs/TESTING-WITH-A-REAL-PHONE.md).
 
 ## Development
 

@@ -1,22 +1,9 @@
 /**
- * Long-running scheduler for hosts without a cron service. Runs the same work
- * as /api/cron/tick once a minute.
+ * Long-running scheduler for hosts that run it as a separate process (e.g. the
+ * Render worker with Postgres). With the embedded database, use
+ * RUN_SCHEDULER=1 on the web server instead.
  *   npm run worker
  */
-import { now } from "../src/lib/clock";
-import { syncDue } from "../src/lib/intake/sync";
-import { tick } from "../src/lib/engine";
+import { startScheduler } from "../src/lib/scheduler";
 
-async function loop() {
-  const at = await now();
-  try {
-    await syncDue(at);
-    const r = await tick(at);
-    if (r.sent) console.log(`[${at.toISOString()}] sent ${r.sent}, checked ${r.checked}`);
-  } catch (err) {
-    console.error("[worker] tick failed", err);
-  }
-  setTimeout(loop, 60_000 - (Date.now() % 60_000));
-}
-
-void loop();
+startScheduler();

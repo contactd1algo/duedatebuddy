@@ -1,0 +1,83 @@
+# Hosting DueDateBuddy on a DigitalOcean Droplet
+
+One small server runs everything: the app, the coach's every-minute check, and the database (stored in a folder on the server). Caddy handles HTTPS for your domain automatically.
+
+**Cost:** Droplet about $6/month, optional backups about $1–2/month, domain about $10–15/year. Claude and Twilio are billed separately by usage.
+**Time:** about 30 minutes.
+
+## 1. Create the Droplet
+
+1. In DigitalOcean: **Create → Droplets**.
+2. Region near you, image **Ubuntu 24.04**, size **Basic, Regular, 1 GB RAM** (the $6 one).
+3. Authentication: add an SSH key (recommended) or a strong root password.
+4. Optional: turn on weekly **Backups**.
+5. Create it and copy its **IP address**.
+
+## 2. Point your domain at it
+
+At your domain registrar (or DigitalOcean → Networking → Domains), add an **A record**:
+
+| Type | Name | Value |
+| --- | --- | --- |
+| A | `app` (for app.yourdomain.com) | the Droplet's IP |
+
+It can take a few minutes to start working.
+
+## 3. Install and start the app
+
+In DigitalOcean, open the Droplet and click **Console** (a terminal in your browser). Paste these lines one at a time:
+
+```bash
+curl -fsSL https://get.docker.com | sh
+git clone -b feat/mvp-prototype https://github.com/contactd1algo/duedatebuddy /root/duedatebuddy
+cd /root/duedatebuddy/deploy/droplet
+cp .env.example .env
+nano .env
+```
+
+In the editor, fill in at least `DOMAIN`, `APP_URL`, `ANTHROPIC_API_KEY`, the `TWILIO_*` values and `SMS_ALLOWLIST` (your phone and your kids' phones, comma-separated, like `+15551234567,+15557654321`). Change `CRON_SECRET` to any random text. Save with Ctrl+O, Enter, then exit with Ctrl+X.
+
+The repo is private, so `git clone` will ask you to sign in. Use your GitHub username and a personal access token (GitHub → Settings → Developer settings → Fine-grained tokens, read-only access to this repo) as the password.
+
+Then start it:
+
+```bash
+docker compose up -d --build
+```
+
+The first build takes 3–5 minutes. Open `https://app.yourdomain.com`. You should see the home page with a lock icon.
+
+## 4. Connect Twilio
+
+Twilio Console → your number → Messaging configuration → "A message comes in": `https://app.yourdomain.com/api/twilio/inbound`, HTTP POST.
+
+## 5. Sign up your family
+
+Open `https://app.yourdomain.com/signup`, and bookmark the dashboard page you land on (that link is your login for now). Then follow "Run the test" in [docs/TESTING-WITH-A-REAL-PHONE.md](../../docs/TESTING-WITH-A-REAL-PHONE.md).
+
+## Daily backups
+
+```bash
+crontab -e
+```
+
+Add this line, then save:
+
+```
+15 3 * * * /root/duedatebuddy/deploy/droplet/backup.sh >> /root/backups/backup.log 2>&1
+```
+
+Every night at 3:15am (server time) it saves the database to `/root/backups` and keeps 14 days. To keep copies off the server too, also turn on Droplet backups.
+
+## Everyday commands
+
+Run these from `/root/duedatebuddy/deploy/droplet`:
+
+| Task | Command |
+| --- | --- |
+| See logs | `docker compose logs -f app` |
+| Update to the latest code | `git pull && docker compose up -d --build` |
+| Restart | `docker compose restart app` |
+| Change settings | `nano .env`, then `docker compose up -d` |
+
+The app restarts on its own after a crash or a server reboot.
