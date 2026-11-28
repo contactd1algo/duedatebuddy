@@ -7,7 +7,8 @@ import { planBlocks } from "./planner";
 import { extractFromText, readImage, toItems, type ImageInput } from "./intake/extract";
 import { ingest } from "./intake/sync";
 import * as repo from "./repo";
-import { HOUR, MINUTE, formatLocal, hhmmToMinutes, inWindow, localParts, nextLocalTime, zonedTime } from "./time";
+import { isQuiet, quietEndsAt } from "./quiet";
+import { HOUR, MINUTE, formatLocal, hhmmToMinutes, localParts, zonedTime } from "./time";
 
 /**
  * The coach's engine. Two entry points:
@@ -97,7 +98,8 @@ export async function replan(studentId: number, now: Date) {
   const plan = planBlocks({
     now,
     timeZone: f.timezone,
-    windowStart: f.kickoffTime,
+    // Weekdays: never before school ends, even if homework start is set earlier.
+    windowStart: minutesToHhmm(Math.max(hhmmToMinutes(f.kickoffTime), hhmmToMinutes(f.schoolEnd))),
     weekendWindowStart: "10:00",
     windowEnd,
     assignments: items,
@@ -158,12 +160,12 @@ export async function tick(now: Date): Promise<TickResult> {
       continue;
     }
 
-    const quiet = inWindow(now, f.timezone, f.quietStart, f.quietEnd);
+    const quiet = isQuiet(now, f);
     const decision = decide(b, {
       now,
       dueAt: a.dueAt,
       quiet,
-      quietEndsAt: quiet ? nextLocalTime(now, f.timezone, f.quietEnd) : null,
+      quietEndsAt: quiet ? quietEndsAt(now, f) : null,
       sentLastHour: await repo.outboundCount(s.id, new Date(now.getTime() - HOUR)),
       sentToday: await repo.outboundCount(s.id, zonedTime(localParts(now, f.timezone).date, "00:00", f.timezone)),
       missedThisWeek: await repo.missedBlocksSince(s.id, new Date(now.getTime() - 7 * 24 * HOUR)),
@@ -203,7 +205,7 @@ async function maybeKickoff(s: repo.Student, f: repo.Family, now: Date): Promise
   // Kickoff goes out 15 minutes before the homework window opens.
   const kickoffAt = hhmmToMinutes(f.kickoffTime) - 15;
   if (local.minutes < kickoffAt || local.minutes > kickoffAt + 120) return 0;
-  if (!canText(s, now) || inWindow(now, f.timezone, f.quietStart, f.quietEnd)) return 0;
+  if (!canText(s, now) || isQuiet(now, f)) return 0;
   await repo.updateStudent(s.id, { lastKickoffOn: local.date });
 
   const dayEnd = zonedTime(local.date, "23:59", f.timezone);
@@ -389,7 +391,7 @@ async function proofReminders(now: Date): Promise<number> {
     if (now.getTime() - a.proofRequestedAt.getTime() < wait) continue;
     const s = await repo.getStudent(a.studentId);
     const f = await repo.getFamily(s.familyId);
-    if (!canText(s, now) || inWindow(now, f.timezone, f.quietStart, f.quietEnd)) continue;
+    if (!canText(s, now) || isQuiet(now, f)) continue;
     await repo.bumpProofReminder(a.id);
     const how = a.source === "google_classroom" || a.source === "canvas" ? "turn it in on your class site or send a photo" : "send a photo or a link";
     await sendToStudent(s, `Quick one: I still need proof for ${a.title}. ${how[0].toUpperCase()}${how.slice(1)} and I'll check it off. Not done yet? Reply "not yet".`, now, { reason: "proof_reminder" });
@@ -421,7 +423,7 @@ export async function markTurnedIn(assignmentId: number, now: Date) {
   const s = await repo.getStudent(a.studentId);
   const f = await repo.getFamily(s.familyId);
   await replan(s.id, now);
-  if (canText(s, now) && !inWindow(now, f.timezone, f.quietStart, f.quietEnd)) {
+  if (canText(s, now) && !isQuiet(now, f)) {
     await sendToStudent(s, `Your class site shows ${a.title} turned in. Nice work, that's one off the list.`, now, { reason: "celebrate" });
   }
 }

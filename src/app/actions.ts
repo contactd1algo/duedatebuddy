@@ -38,6 +38,7 @@ export async function signUp(form: FormData) {
     timezone: str(form, "timezone") || "America/Los_Angeles",
     quietStart: str(form, "quietStart") || "21:30",
     quietEnd: str(form, "quietEnd") || "07:00",
+    schoolEnd: str(form, "schoolEnd") || "15:00",
     kickoffTime: str(form, "kickoffTime") || "15:30",
     digestTime: "20:00",
     parentConsentAt: at,
@@ -90,6 +91,7 @@ export async function updateSettings(form: FormData) {
   await repo.updateFamily(familyId, {
     quietStart: str(form, "quietStart"),
     quietEnd: str(form, "quietEnd"),
+    schoolEnd: str(form, "schoolEnd"),
     kickoffTime: str(form, "kickoffTime"),
     digestTime: str(form, "digestTime"),
   });

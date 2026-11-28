@@ -11,6 +11,8 @@ export interface Family {
   timezone: string;
   quietStart: string;
   quietEnd: string;
+  /** Weekday school hours are quiet until this local time. */
+  schoolEnd: string;
   kickoffTime: string;
   digestTime: string;
   parentConsentAt: Date | null;
@@ -96,11 +98,13 @@ async function q<T>(sql: string, params: unknown[] = []): Promise<T[]> {
 
 // ---- families & students ------------------------------------------------
 
-export async function createFamily(f: Omit<Family, "id" | "parentConsentAt" | "accessToken"> & { parentConsentAt?: Date }) {
+export async function createFamily(
+  f: Omit<Family, "id" | "parentConsentAt" | "accessToken" | "schoolEnd"> & { parentConsentAt?: Date; schoolEnd?: string },
+) {
   const [row] = await q<Family>(
-    `INSERT INTO families (parent_name, parent_phone, parent_email, timezone, quiet_start, quiet_end, kickoff_time, digest_time, parent_consent_at)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-    [f.parentName, f.parentPhone, f.parentEmail, f.timezone, f.quietStart, f.quietEnd, f.kickoffTime, f.digestTime, f.parentConsentAt ?? null],
+    `INSERT INTO families (parent_name, parent_phone, parent_email, timezone, quiet_start, quiet_end, kickoff_time, digest_time, parent_consent_at, school_end)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
+    [f.parentName, f.parentPhone, f.parentEmail, f.timezone, f.quietStart, f.quietEnd, f.kickoffTime, f.digestTime, f.parentConsentAt ?? null, f.schoolEnd ?? "15:00"],
   );
   return row;
 }
@@ -146,7 +150,7 @@ const STUDENT_COLS = new Set([
   "name", "phone", "coachStyle", "intensity", "pausedUntil",
   "lastKickoffOn", "lastDigestOn", "smsOptInAt", "smsOptedOutAt", "studentAgreedAt",
 ]);
-const FAMILY_COLS = new Set(["timezone", "quietStart", "quietEnd", "kickoffTime", "digestTime", "parentEmail", "parentConsentAt"]);
+const FAMILY_COLS = new Set(["timezone", "quietStart", "quietEnd", "schoolEnd", "kickoffTime", "digestTime", "parentEmail", "parentConsentAt"]);
 
 function setClause(patch: Row, allowed: Set<string>) {
   const keys = Object.keys(patch).filter((k) => allowed.has(k));

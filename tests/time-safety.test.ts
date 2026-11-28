@@ -58,3 +58,24 @@ describe("SMS allowlist", () => {
     expect(parseAllowlist("")).toBeNull();
   });
 });
+
+import { isQuiet, quietEndsAt } from "@/lib/quiet";
+
+describe("quiet hours", () => {
+  const f = { timezone: "America/Los_Angeles", quietStart: "21:30", quietEnd: "07:00", schoolEnd: "15:00" };
+  it("is quiet through the school day on weekdays", () => {
+    expect(isQuiet(new Date("2026-12-01T18:00:00Z"), f)).toBe(true); // Tue 10am PT
+    expect(isQuiet(new Date("2026-12-01T22:59:00Z"), f)).toBe(true); // Tue 2:59pm
+    expect(isQuiet(new Date("2026-12-01T23:00:00Z"), f)).toBe(false); // Tue 3:00pm
+    expect(isQuiet(new Date("2026-12-02T06:00:00Z"), f)).toBe(true); // Tue 10pm
+  });
+  it("only keeps night quiet hours on weekends", () => {
+    expect(isQuiet(new Date("2026-12-05T18:00:00Z"), f)).toBe(false); // Sat 10am
+    expect(isQuiet(new Date("2026-12-05T14:00:00Z"), f)).toBe(true); // Sat 6am
+  });
+  it("on a school night, the next allowed time is 3pm the next day", () => {
+    expect(quietEndsAt(new Date("2026-12-02T06:00:00Z"), f).toISOString()).toBe("2026-12-02T23:00:00.000Z");
+    // Friday night: Saturday 7am
+    expect(quietEndsAt(new Date("2026-12-05T06:00:00Z"), f).toISOString()).toBe("2026-12-05T15:00:00.000Z");
+  });
+});

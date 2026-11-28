@@ -43,6 +43,8 @@ export default async function SignUp({ searchParams }: { searchParams: Promise<{
         </div>
         <div className="card">
           <strong>Schedule</strong>
+          <label>School ends (no texts before this on weekdays)</label>
+          <input name="schoolEnd" type="time" defaultValue="15:00" />
           <label>Homework starts (after school)</label>
           <input name="kickoffTime" type="time" defaultValue="15:30" />
           <label>Quiet hours start</label>

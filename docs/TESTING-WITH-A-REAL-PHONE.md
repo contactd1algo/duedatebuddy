@@ -44,7 +44,7 @@ This is how the student's replies reach the coach.
 ## 5. Sign up the test student (5 min)
 
 1. Open `https://<your APP_URL>/signup`.
-2. Parent: you, with your phone. Student: the test student's name and phone. Set homework start time and quiet hours.
+2. Parent: you, with your phone. Student: the test student's name and phone. Set when school ends (no texts before then on weekdays, default 3pm), homework start time and quiet hours.
 3. Check the three consent boxes (make sure the student actually agrees) and create the account.
 4. **Bookmark the dashboard page you land on.** That link is your login for now.
 5. Add an assignment or two on the dashboard (or connect Google Classroom / Canvas, or paste a teacher email). The coach plans work blocks right away.
@@ -54,7 +54,7 @@ This is how the student's replies reach the coach.
 - The coach sends a kickoff 15 minutes before homework time, then a reminder when each block starts.
 - Try: ignore it (watch it follow up, then text you as the parent if the deadline is close), reply `1`, `2`, `3`, describe where you're stuck, say `done`, send a photo of finished work, text a new assignment ("chem worksheet due monday").
 - Everything sent and received shows on the dashboard's message log.
-- To test faster, add an assignment due tomorrow morning with homework start time a few minutes from now (Settings on the dashboard).
+- To test faster, add an assignment due tomorrow morning, and in Settings set school end and homework start to a few minutes from now. (On weekends only night quiet hours apply.)
 - The student can reply `STOP` at any time; `START` turns texts back on.
 
 ## Troubleshooting

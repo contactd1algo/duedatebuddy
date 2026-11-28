@@ -91,7 +91,7 @@ With Claude on, a stuck student gets real teaching: a plain-language explanation
 
 - **Consent:** parent creates the account and consents; student agrees separately; explicit SMS opt-in for both numbers. Under-13 signups are blocked (COPPA).
 - **STOP / START** honored immediately (Twilio also enforces STOP at the carrier level).
-- **Quiet hours** (default 9:30pm to 7am) and message caps (4/hour, 14/day) are enforced in the state machine.
+- **Quiet hours:** nothing is sent overnight (default 9:30pm to 7am) or during school on weekdays (until 3pm by default; both set by the parent). Message caps (4/hour, 14/day). All enforced in the state machine.
 - **Wellbeing:** every inbound text goes through a keyword check, then Claude. Crisis signals pause all nudging for 24h, send 988 and Crisis Text Line resources, alert the parent, and log a risk event for human review. Concern signals soften the reply.
 - **Transparency:** every parent message is on the student's timeline too.
 - **Academic integrity:** the coach explains and breaks tasks down, but is instructed never to produce work the student could hand in.
@@ -119,7 +119,7 @@ See `.env.example`. Key settings:
 ## Development
 
 ```bash
-npm test          # 41 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
+npm test          # 44 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
 npm run typecheck
 npm run build
 ```

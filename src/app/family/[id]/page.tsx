@@ -251,6 +251,7 @@ export default async function FamilyPage({
       <form action={updateSettings} className="card">
         {hidden}
         <div className="grid">
+          <div><label>School ends (weekdays)</label><input name="schoolEnd" type="time" defaultValue={family.schoolEnd} /></div>
           <div><label>Homework starts</label><input name="kickoffTime" type="time" defaultValue={family.kickoffTime} /></div>
           <div><label>Quiet hours start</label><input name="quietStart" type="time" defaultValue={family.quietStart} /></div>
           <div><label>Quiet hours end</label><input name="quietEnd" type="time" defaultValue={family.quietEnd} /></div>
