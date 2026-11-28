@@ -74,6 +74,22 @@ async function sendToParent(s: repo.Student, f: repo.Family, body: string, now: 
   });
 }
 
+/**
+ * The welcome text that asks the student to opt in themselves. Carriers expect
+ * the person receiving automated texts to agree, so no coaching texts go out
+ * until they reply YES. Throttled to one every 10 minutes.
+ */
+export async function requestOptIn(s: repo.Student, f: repo.Family, now: Date): Promise<boolean> {
+  if (s.smsOptInAt || s.smsOptedOutAt) return false;
+  if (s.optInRequestedAt && now.getTime() - s.optInRequestedAt.getTime() < 10 * MINUTE) return false;
+  const body =
+    `Hi ${s.name}, this is DueDateBuddy. ${f.parentName} set up homework reminders for you. ` +
+    "I'll text when it's time to work and help if you get stuck. Reply YES to start, or STOP to say no. Msg & data rates may apply.";
+  await sendToStudent(s, body, now, { reason: "opt_in:request" });
+  await repo.updateStudent(s.id, { optInRequestedAt: now });
+  return true;
+}
+
 // ------------------------------------------------------------------ plan --
 
 /** Rebuild the student's upcoming schedule from their open assignments. */
@@ -285,6 +301,23 @@ export async function handleInbound(from: string, body: string, now: Date): Prom
     return { reply, handledAs: "opt_in" };
   }
 
+  // Nothing is coached until the student agrees by text (their own opt-in, not the parent's checkbox).
+  if (!s.smsOptInAt) {
+    if (keywordRisk(text) === "crisis") return crisis(s, f, inbound.id, "keywords", now);
+    if (/^(yes|y|yeah|yep|ok|okay|sure|i agree)[.!]*$/i.test(text)) {
+      await repo.updateStudent(s.id, { smsOptInAt: now });
+      const optedIn = { ...s, smsOptInAt: now };
+      const reply = `Thanks ${s.name}, you're in. I'll text you when each homework block starts. Reply STOP anytime to stop.`;
+      await sendToStudent(optedIn, reply, now, { reason: "opt_in:yes" });
+      await sendToParent(optedIn, f, `${s.name} said yes to DueDateBuddy. Homework reminders are on.`, now, { reason: "opt_in:parent_notice" });
+      await replan(s.id, now);
+      return { reply, handledAs: "opt_in_yes" };
+    }
+    const reply = "Reply YES to start getting homework reminders from DueDateBuddy, or STOP to opt out.";
+    await sendToStudent(s, reply, now, { reason: "opt_in:reminder" });
+    return { reply, handledAs: "opt_in_pending" };
+  }
+
   const block = await repo.currentBlock(s.id, now);
   const waiting = (await repo.awaitingProof(s.id))[0];
   const a = block ? await repo.getAssignment(block.assignmentId) : waiting ?? (await repo.openAssignments(s.id))[0];
@@ -437,6 +470,7 @@ export type { Purpose };
 export async function handlePhoto(from: string, image: ImageInput, caption: string, now: Date): Promise<InboundResult> {
   const { student } = await repo.findByPhone(from);
   if (!student) return { handledAs: "unknown_number" };
+  if (!student.smsOptInAt) return handleInbound(from, caption || "(photo)", now);
   const f = await repo.getFamily(student.familyId);
   await repo.logMessage({
     studentId: student.id, direction: "in", audience: "student", channel: "mms",

@@ -53,3 +53,5 @@ button.secondary { background: white; color: var(--ink); border: 1px solid var(-
 .compose { display: flex; gap: 6px; padding: 8px; border-top: 1px solid var(--line); }
 .quick { display: flex; gap: 6px; padding: 0 8px 8px; }
 .quick button { flex: 1; padding: 6px; font-size: 13px; }
+button.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: inherit; text-decoration: none; }
+button.link:hover { text-decoration: underline; }

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { signUp } from "../actions";
 
 export const dynamic = "force-dynamic";
@@ -7,7 +8,10 @@ export default async function SignUp({ searchParams }: { searchParams: Promise<{
   return (
     <>
       <h1>Set up your family</h1>
-      <p className="muted">A parent creates the account. Your student agrees too, and can see every message you receive.</p>
+      <p className="muted">
+        A parent creates the account. We&apos;ll text you a code to confirm your number, then text your student a welcome
+        message. Reminders start only after your student replies YES. Already signed up? <Link href="/login">Log in</Link>.
+      </p>
       {error && <p className="card" style={{ color: "var(--bad)" }}>{error}</p>}
       <form action={signUp} className="grid" style={{ marginTop: 16 }}>
         <div className="card">
@@ -15,7 +19,7 @@ export default async function SignUp({ searchParams }: { searchParams: Promise<{
           <label>Your name</label>
           <input name="parentName" required />
           <label>Mobile number</label>
-          <input name="parentPhone" placeholder="+15551234567" required />
+          <input name="parentPhone" type="tel" autoComplete="tel" placeholder="(555) 123-4567" required />
           <label>Email (optional, for the daily digest)</label>
           <input name="parentEmail" type="email" />
           <label>Time zone</label>
@@ -31,7 +35,7 @@ export default async function SignUp({ searchParams }: { searchParams: Promise<{
           <label>Name</label>
           <input name="studentName" required />
           <label>Mobile number</label>
-          <input name="studentPhone" placeholder="+15557654321" required />
+          <input name="studentPhone" type="tel" placeholder="(555) 765-4321" required />
           <label>Birth year</label>
           <input name="birthYear" type="number" min="1990" max="2030" />
           <label>Coach style</label>
@@ -55,9 +59,9 @@ export default async function SignUp({ searchParams }: { searchParams: Promise<{
         <div className="card">
           <strong>Consent</strong>
           <label className="check"><input type="checkbox" name="parentConsent" />I&apos;m the parent or guardian and agree to the Terms and Privacy Policy. Student data is used only for coaching, never sold, and never used to train AI models.</label>
-          <label className="check"><input type="checkbox" name="smsConsent" />I agree that DueDateBuddy may send automated texts to both numbers above. Msg &amp; data rates may apply. Reply STOP to opt out anytime.</label>
+          <label className="check"><input type="checkbox" name="smsConsent" />I agree that DueDateBuddy may send automated texts to both numbers above, including a sign-in code to mine. My student will be asked to reply YES before any reminders. Msg &amp; data rates may apply. Reply STOP to opt out anytime.</label>
           <label className="check"><input type="checkbox" name="studentAgrees" />My student has read how DueDateBuddy works and agrees to use it.</label>
-          <button type="submit" style={{ marginTop: 12 }}>Create account</button>
+          <button type="submit" style={{ marginTop: 12 }}>Text me a code</button>
         </div>
       </form>
     </>

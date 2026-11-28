@@ -16,8 +16,8 @@ export interface Family {
   kickoffTime: string;
   digestTime: string;
   parentConsentAt: Date | null;
-  /** Secret in the parent's dashboard link. Stand-in for real auth in the MVP. */
-  accessToken: string;
+  /** When the parent proved they own parentPhone with a one-time code. */
+  phoneVerifiedAt: Date | null;
 }
 
 export interface Student {
@@ -27,8 +27,11 @@ export interface Student {
   phone: string;
   birthYear: number | null;
   studentAgreedAt: Date | null;
+  /** Set when the student replies YES to the welcome text. No coaching texts before that. */
   smsOptInAt: Date | null;
   smsOptedOutAt: Date | null;
+  /** When the YES/STOP welcome text was last sent. */
+  optInRequestedAt: Date | null;
   coachStyle: string;
   intensity: number;
   pausedUntil: Date | null;
@@ -99,12 +102,16 @@ async function q<T>(sql: string, params: unknown[] = []): Promise<T[]> {
 // ---- families & students ------------------------------------------------
 
 export async function createFamily(
-  f: Omit<Family, "id" | "parentConsentAt" | "accessToken" | "schoolEnd"> & { parentConsentAt?: Date; schoolEnd?: string },
+  f: Omit<Family, "id" | "parentConsentAt" | "phoneVerifiedAt" | "schoolEnd"> & {
+    parentConsentAt?: Date;
+    phoneVerifiedAt?: Date;
+    schoolEnd?: string;
+  },
 ) {
   const [row] = await q<Family>(
-    `INSERT INTO families (parent_name, parent_phone, parent_email, timezone, quiet_start, quiet_end, kickoff_time, digest_time, parent_consent_at, school_end)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`,
-    [f.parentName, f.parentPhone, f.parentEmail, f.timezone, f.quietStart, f.quietEnd, f.kickoffTime, f.digestTime, f.parentConsentAt ?? null, f.schoolEnd ?? "15:00"],
+    `INSERT INTO families (parent_name, parent_phone, parent_email, timezone, quiet_start, quiet_end, kickoff_time, digest_time, parent_consent_at, school_end, phone_verified_at)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+    [f.parentName, f.parentPhone, f.parentEmail, f.timezone, f.quietStart, f.quietEnd, f.kickoffTime, f.digestTime, f.parentConsentAt ?? null, f.schoolEnd ?? "15:00", f.phoneVerifiedAt ?? null],
   );
   return row;
 }
@@ -128,11 +135,11 @@ export async function createStudent(s: {
 
 export const getFamily = async (id: number) => (await q<Family>("SELECT * FROM families WHERE id = $1", [id]))[0];
 
-/** Returns the family only when the token matches (dashboard links carry it). */
-export async function getFamilyWithToken(id: number, token: string | undefined | null) {
-  if (!token) return undefined;
-  return (await q<Family>("SELECT * FROM families WHERE id = $1 AND access_token = $2", [id, token]))[0];
-}
+/** The family a parent logs in to: the newest one registered to their verified number. */
+export const familyByParentPhone = async (phone: string) =>
+  (await q<Family>("SELECT * FROM families WHERE parent_phone = $1 ORDER BY phone_verified_at DESC NULLS LAST, id DESC LIMIT 1", [phone]))[0];
+export const studentByPhone = async (phone: string) =>
+  (await q<Student>("SELECT * FROM students WHERE phone = $1", [phone]))[0];
 export const getStudent = async (id: number) => (await q<Student>("SELECT * FROM students WHERE id = $1", [id]))[0];
 export const listStudents = () => q<Student>("SELECT * FROM students ORDER BY id");
 export const listFamilies = () => q<Family>("SELECT * FROM families ORDER BY id");
@@ -148,9 +155,9 @@ export async function findByPhone(phone: string): Promise<{ student?: Student; f
 
 const STUDENT_COLS = new Set([
   "name", "phone", "coachStyle", "intensity", "pausedUntil",
-  "lastKickoffOn", "lastDigestOn", "smsOptInAt", "smsOptedOutAt", "studentAgreedAt",
+  "lastKickoffOn", "lastDigestOn", "smsOptInAt", "smsOptedOutAt", "studentAgreedAt", "optInRequestedAt",
 ]);
-const FAMILY_COLS = new Set(["timezone", "quietStart", "quietEnd", "schoolEnd", "kickoffTime", "digestTime", "parentEmail", "parentConsentAt"]);
+const FAMILY_COLS = new Set(["timezone", "quietStart", "quietEnd", "schoolEnd", "kickoffTime", "digestTime", "parentEmail", "parentConsentAt", "phoneVerifiedAt"]);
 
 function setClause(patch: Row, allowed: Set<string>) {
   const keys = Object.keys(patch).filter((k) => allowed.has(k));

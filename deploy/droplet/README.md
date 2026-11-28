@@ -53,7 +53,7 @@ Twilio Console → your number → Messaging configuration → "A message comes 
 
 ## 5. Sign up your family
 
-Open `https://app.yourdomain.com/signup`, and bookmark the dashboard page you land on (that link is your login for now). Then follow "Run the test" in [docs/TESTING-WITH-A-REAL-PHONE.md](../../docs/TESTING-WITH-A-REAL-PHONE.md).
+Open `https://app.yourdomain.com/signup` and fill in the form. You'll get a 6-digit code by text to confirm your number, and your student gets a welcome text they must answer YES to before reminders start. Afterwards, log in at `https://app.yourdomain.com/login` with your number and a texted code. Make sure both numbers are on `SMS_ALLOWLIST`. Then follow "Run the test" in [docs/TESTING-WITH-A-REAL-PHONE.md](../../docs/TESTING-WITH-A-REAL-PHONE.md).
 
 ## Daily backups
 

@@ -21,7 +21,7 @@ npm run seed                    # demo family, clock set to 3:00pm
 npm run dev
 ```
 
-Open http://localhost:3000/simulator. You are the student's phone. Use **+15m / +1h** to fast-forward and watch the coach follow up when you don't answer, or reply `1` (started), `2` (later), `3` (stuck), `done`, or anything in your own words. The seed script prints the parent dashboard link.
+Open http://localhost:3000/simulator. You are the student's phone. Use **+15m / +1h** to fast-forward and watch the coach follow up when you don't answer, or reply `1` (started), `2` (later), `3` (stuck), `done`, or anything in your own words. To see the parent dashboard, open http://localhost:3000/login and enter the demo parent number `+15550002222`. In simulator mode no text is sent, so the code appears on the screen.
 
 Without `ANTHROPIC_API_KEY`, the coach uses built-in message templates and keyword parsing, so the whole loop still runs. Add a key to get Claude-written messages, free-text understanding, and photo reading.
 
@@ -87,9 +87,20 @@ No proof after 45 minutes gets a reminder, and another after 3 hours. Unverified
 
 With Claude on, a stuck student gets real teaching: a plain-language explanation with an everyday example, a worked example of a similar problem, or where to look in their notes, then a small task ("write it in one sentence and text it to me") and specific feedback on their attempt. It never writes work they could hand in. With AI off, a simple guided flow gives concrete steps instead.
 
+## Login and verification
+
+There are no passwords. Parents log in with their mobile number and a 6-digit code sent by text.
+
+- **Signup:** the form is checked, then the parent gets a code. Nothing is saved as a family until the code is entered, so nobody can sign up a number they don't own.
+- **Student opt-in:** after signup the student gets one welcome text. No coaching texts go out until the student replies YES (STOP declines). The dashboard shows "Waiting for ... to reply YES" with a resend button, and the parent gets a text when the student agrees. A crisis message is still answered before opt-in.
+- **Codes:** 6 digits from a secure random generator, valid for 10 minutes, 5 guesses, then a new code is needed. At most 3 codes per number per 15 minutes, 10 per day, and 10 per IP address per hour. Login doesn't reveal whether a number has an account.
+- **Sessions:** a random 256-bit token in an HttpOnly, SameSite=Lax cookie (Secure over HTTPS), valid for 30 days. Only SHA-256 hashes of codes, sessions and sign-in challenges are stored. Parents can log out, or log out on all devices.
+- **Google Classroom sign-in** uses a one-time random state bound to the logged-in family, so a callback can't be replayed or forged.
+- **Simulator mode** sends no texts, so the code is shown on the verify page instead.
+
 ## Safety and privacy
 
-- **Consent:** parent creates the account and consents; student agrees separately; explicit SMS opt-in for both numbers. Under-13 signups are blocked (COPPA).
+- **Consent:** the parent proves they own their number with a texted code, then consents. The student gets a welcome text and must reply YES themselves before any reminder is sent. Under-13 signups are blocked (COPPA).
 - **STOP / START** honored immediately (Twilio also enforces STOP at the carrier level).
 - **Quiet hours:** nothing is sent overnight (default 9:30pm to 7am) or during school on weekdays (until 3pm by default; both set by the parent). Message caps (4/hour, 14/day). All enforced in the state machine.
 - **Wellbeing:** every inbound text goes through a keyword check, then Claude. Crisis signals pause all nudging for 24h, send 988 and Crisis Text Line resources, alert the parent, and log a risk event for human review. Concern signals soften the reply.
@@ -110,7 +121,8 @@ See `.env.example`. Key settings:
 - `GOOGLE_CLIENT_ID/SECRET`: OAuth redirect `/api/google/callback`.
 - `INTAKE_EMAIL_DOMAIN/SECRET`: forwarding-address intake.
 - `CRON_SECRET`: protects `/api/cron/tick`. `vercel.json` runs it every minute; elsewhere use `npm run worker`.
-- `SMS_ALLOWLIST`: comma-separated numbers. When set, texts and calls to any other number are dropped. Use it for every real-phone test.
+- `SMS_ALLOWLIST`: comma-separated numbers. When set, texts, calls and login codes to any other number are dropped. Use it for every real-phone test, and include the parent's number so the login code arrives.
+- `APP_URL`: also decides whether the session cookie is marked Secure (any `https://` address).
 
 ## Hosting
 
@@ -121,14 +133,15 @@ See `.env.example`. Key settings:
 ## Development
 
 ```bash
-npm test          # 44 tests: ladder, planner, time zones, safety, intake parsers, end-to-end engine
+npm test          # 57 tests: ladder, planner, time zones, safety, intake parsers, login and opt-in, end-to-end engine
 npm run typecheck
 npm run build
 ```
 
 ## Known gaps (next steps)
 
-- **Auth:** the parent dashboard uses a secret link instead of real login. Add proper auth (e.g. email magic links) before launch.
+- **One parent per family:** login is tied to the parent number from signup. A second parent or guardian login is a next step.
+- **Production config checks:** the app should refuse to start without `TWILIO_AUTH_TOKEN` and a real `CRON_SECRET`, or with `SIM_MODE=1` in production. See the security analysis.
 - **Secrets at rest:** Canvas tokens and Google refresh tokens are stored as plain JSON. Encrypt them (KMS or libsodium) before launch.
 - Feed URL fetching blocks obvious private addresses but doesn't re-check DNS (SSRF hardening).
 - Student-facing web view of their own timeline; parent replies by SMS.

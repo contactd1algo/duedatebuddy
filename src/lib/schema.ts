@@ -15,7 +15,6 @@ CREATE TABLE IF NOT EXISTS families (
   kickoff_time TEXT NOT NULL DEFAULT '15:30',
   digest_time TEXT NOT NULL DEFAULT '20:00',
   parent_consent_at TIMESTAMPTZ,
-  access_token TEXT NOT NULL DEFAULT md5(random()::text || clock_timestamp()::text),
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -117,5 +116,42 @@ ALTER TABLE students ADD COLUMN IF NOT EXISTS intake_code TEXT NOT NULL DEFAULT 
 CREATE TABLE IF NOT EXISTS kv (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
+);
+
+-- Login and phone verification. Secrets are stored only as SHA-256 hashes.
+ALTER TABLE families ADD COLUMN IF NOT EXISTS phone_verified_at TIMESTAMPTZ;
+ALTER TABLE students ADD COLUMN IF NOT EXISTS opt_in_requested_at TIMESTAMPTZ;
+-- Old dashboard link tokens are replaced by sessions.
+ALTER TABLE families DROP COLUMN IF EXISTS access_token;
+
+CREATE TABLE IF NOT EXISTS auth_codes (
+  id SERIAL PRIMARY KEY,
+  challenge_hash TEXT NOT NULL UNIQUE,
+  phone TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  payload TEXT,
+  ip TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  sim_code TEXT,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS auth_codes_phone_created ON auth_codes (phone, created_at);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+  state_hash TEXT PRIMARY KEY,
+  family_id INTEGER NOT NULL REFERENCES families(id) ON DELETE CASCADE,
+  student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+  expires_at TIMESTAMPTZ NOT NULL
 )
 `;

@@ -45,9 +45,11 @@ This is how the student's replies reach the coach.
 
 1. Open `https://<your APP_URL>/signup`.
 2. Parent: you, with your phone. Student: the test student's name and phone. Set when school ends (no texts before then on weekdays, default 3pm), homework start time and quiet hours.
-3. Check the three consent boxes (make sure the student actually agrees) and create the account.
-4. **Bookmark the dashboard page you land on.** That link is your login for now.
-5. Add an assignment or two on the dashboard (or connect Google Classroom / Canvas, or paste a teacher email). The coach plans work blocks right away.
+3. Check the three consent boxes (make sure the student actually agrees) and tap **Text me a code**.
+4. Enter the 6-digit code texted to your phone. That confirms your number and creates the account.
+5. The student's phone gets a welcome text. **They must reply YES** before any reminders are sent. The dashboard shows "Waiting for ... to reply YES" until then, and you get a text when they agree.
+6. Next time, log in at `https://<your APP_URL>/login` with your number and a new texted code.
+7. Add an assignment or two on the dashboard (or connect Google Classroom / Canvas, or paste a teacher email). The coach plans work blocks right away.
 
 ## 6. Run the test
 
@@ -63,8 +65,9 @@ This is how the student's replies reach the coach.
 | --- | --- |
 | No texts arrive | Render → duedatebuddy-worker → Logs. `[allowlist] blocked` means the number isn't on `SMS_ALLOWLIST` (check +1 format). Twilio Console → Monitor → Messaging logs shows carrier errors (often "unregistered number" until verification is approved). |
 | Replies get no answer | Twilio webhook URL in step 4, and `APP_URL` must match the address exactly (used to check Twilio's signature). Render → duedatebuddy → Logs. |
+| No login code arrives | Your parent number must be on `SMS_ALLOWLIST` too. After 3 requests in 15 minutes you must wait. |
 | Messages read like templates | `ANTHROPIC_API_KEY` missing or invalid; check the worker and web logs. |
 
 ## When the test is done
 
-Remove `SMS_ALLOWLIST` only when you're ready for real families. Before that, see "Known gaps" in the README (real login, encrypting stored school logins).
+Remove `SMS_ALLOWLIST` only when you're ready for real families. Before that, see "Known gaps" in the README and the security analysis (encrypting stored school logins, production config checks).

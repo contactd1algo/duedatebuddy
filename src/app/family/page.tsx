@@ -1,17 +1,19 @@
-import { notFound } from "next/navigation";
 import {
   addAssignment,
   addCanvasSource,
   addFeedSource,
   pasteAssignments,
+  logoutEverywhere,
   removeSourceAction,
+  resendOptIn,
   resumeStudent,
   syncSourceNow,
   updateSettings,
-} from "../../actions";
+} from "../actions";
 import { now } from "@/lib/clock";
 import * as repo from "@/lib/repo";
 import { formatLocal } from "@/lib/time";
+import { requireFamily } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 
@@ -28,37 +30,28 @@ function statusLabel(a: repo.Assignment) {
 }
 
 export default async function FamilyPage({
-  params,
   searchParams,
 }: {
-  params: Promise<{ id: string }>;
-  searchParams: Promise<{ t?: string; welcome?: string; connected?: string }>;
+  searchParams: Promise<{ welcome?: string; connected?: string; error?: string }>;
 }) {
-  const { id } = await params;
-  const { t, welcome, connected } = await searchParams;
-  const family = await repo.getFamilyWithToken(Number(id), t);
-  if (!family) notFound();
+  const { welcome, connected, error } = await searchParams;
+  const family = await requireFamily();
 
   const at = await now();
   const tz = family.timezone;
   const students = await repo.studentsInFamily(family.id);
-  const hidden = (
-    <>
-      <input type="hidden" name="familyId" value={family.id} />
-      <input type="hidden" name="t" value={family.accessToken} />
-    </>
-  );
 
   return (
     <>
       <h1>{family.parentName}&apos;s family</h1>
       <p className="muted">
-        Bookmark this page: the link is your login for now. Times shown in {tz}.
+        Times shown in {tz}. Log in any time with a code texted to your phone.
       </p>
+      {error && <p className="card" style={{ color: "var(--bad)" }}>{error}</p>}
       {welcome && (
         <p className="card">
-          You&apos;re set up. Connect Google Classroom below, or add an assignment by hand. Your student can also text new
-          assignments to the coach.
+          You&apos;re set up and your number is confirmed. We texted your student a welcome message: reminders start as
+          soon as they reply YES. Meanwhile, connect Google Classroom below or add an assignment by hand.
         </p>
       )}
       {connected && <p className="card">Google Classroom connected and synced.</p>}
@@ -74,7 +67,6 @@ export default async function FamilyPage({
           const intakeDomain = process.env.INTAKE_EMAIL_DOMAIN;
           const studentFields = (
             <>
-              {hidden}
               <input type="hidden" name="studentId" value={s.id} />
             </>
           );
@@ -86,11 +78,19 @@ export default async function FamilyPage({
               </h2>
               {paused && (
                 <form action={resumeStudent} className="card" style={{ borderColor: "var(--bad)" }}>
-                  {hidden}
                   <input type="hidden" name="studentId" value={s.id} />
                   <strong>Reminders are paused</strong> after a safety alert, until {formatLocal(s.pausedUntil!, tz)}. Please
                   check in with {s.name} first.{" "}
                   <button className="secondary" type="submit">Resume now</button>
+                </form>
+              )}
+              {!s.smsOptInAt && !s.smsOptedOutAt && (
+                <form action={resendOptIn} className="card" style={{ borderColor: "var(--warn, #c90)" }}>
+                  {studentFields}
+                  <strong>Waiting for {s.name} to reply YES.</strong> We sent {s.name} a welcome text
+                  {s.optInRequestedAt ? ` at ${formatLocal(s.optInRequestedAt, tz)}` : ""}. No reminders go out until{" "}
+                  {s.name} agrees by text.{" "}
+                  <button className="secondary" type="submit">Resend welcome text</button>
                 </form>
               )}
               {s.smsOptedOutAt && <p className="card">{s.name} replied STOP and won&apos;t get texts until they reply START.</p>}
@@ -167,7 +167,7 @@ export default async function FamilyPage({
                 <div className="card">
                   <strong>Google Classroom</strong>
                   <p className="muted">Sign in with {s.name}&apos;s school Google account. Read-only; we also see when work is turned in.</p>
-                  <a className="button" href={`/api/google/start?student=${s.id}&t=${family.accessToken}`}>Connect Google Classroom</a>
+                  <a className="button" href={`/api/google/start?student=${s.id}`}>Connect Google Classroom</a>
                 </div>
                 <div className="card">
                   <strong>Canvas</strong>
@@ -249,7 +249,6 @@ export default async function FamilyPage({
 
       <h2>Settings</h2>
       <form action={updateSettings} className="card">
-        {hidden}
         <div className="grid">
           <div><label>School ends (weekdays)</label><input name="schoolEnd" type="time" defaultValue={family.schoolEnd} /></div>
           <div><label>Homework starts</label><input name="kickoffTime" type="time" defaultValue={family.kickoffTime} /></div>
@@ -269,6 +268,14 @@ export default async function FamilyPage({
         ))}
         <button type="submit" style={{ marginTop: 12 }}>Save</button>
       </form>
+
+      <h2>Account</h2>
+      <div className="card">
+        <p className="muted">Logged in as {family.parentPhone}. Sessions last 30 days on each device.</p>
+        <form action={logoutEverywhere}>
+          <button className="secondary" type="submit">Log out on all devices</button>
+        </form>
+      </div>
     </>
   );
 }

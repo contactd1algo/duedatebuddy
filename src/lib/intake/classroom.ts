@@ -14,7 +14,7 @@ export const CLASSROOM_SCOPES = [
 
 const API = "https://classroom.googleapis.com/v1";
 
-export function authUrl(studentId: number, familyToken: string): string {
+export function authUrl(state: string): string {
   const params = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID ?? "",
     redirect_uri: `${process.env.APP_URL}/api/google/callback`,
@@ -22,8 +22,8 @@ export function authUrl(studentId: number, familyToken: string): string {
     access_type: "offline",
     prompt: "consent",
     scope: CLASSROOM_SCOPES.join(" "),
-    // State ties the callback to this family's dashboard session (CSRF guard).
-    state: `${studentId}:${familyToken}`,
+    // One-time random state, bound server-side to the family and student (CSRF guard).
+    state,
   });
   return `https://accounts.google.com/o/oauth2/v2/auth?${params}`;
 }

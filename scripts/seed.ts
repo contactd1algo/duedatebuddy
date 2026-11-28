@@ -13,7 +13,7 @@ const TZ = "America/Los_Angeles";
 async function main() {
   process.env.SIM_MODE = "1";
   const db = await getDb();
-  await db.query("TRUNCATE families, students, assignments, work_blocks, messages, risk_events, kv RESTART IDENTITY CASCADE");
+  await db.query("TRUNCATE families, students, assignments, work_blocks, messages, risk_events, kv, sessions, auth_codes, oauth_states RESTART IDENTITY CASCADE");
 
   const today = localParts(new Date(), TZ).date;
   const threePm = zonedTime(today, "15:00", TZ);
@@ -22,6 +22,7 @@ async function main() {
   const f = await repo.createFamily({
     parentName: "Sam Rivera", parentPhone: "+15550002222", parentEmail: null, timezone: TZ,
     quietStart: "21:30", quietEnd: "07:00", kickoffTime: "15:30", digestTime: "20:00", parentConsentAt: threePm,
+    phoneVerifiedAt: threePm,
   });
   const s = await repo.createStudent({
     familyId: f.id, name: "Maya", phone: "+15550001111", birthYear: 2010, studentAgreedAt: threePm, smsOptInAt: threePm,
@@ -33,7 +34,8 @@ async function main() {
   await repo.upsertAssignment({ studentId: s.id, source: "manual", course: "English", title: "Gatsby chapter 6 response", dueAt: new Date(tomorrow8.getTime() + 3 * day), estMinutes: 90 });
   await replan(s.id, threePm);
 
-  console.log(`Seeded. Parent dashboard: /family/${f.id}?t=${f.accessToken}`);
+  console.log(`Seeded demo family ${f.id}. Parent dashboard: open /login and enter ${f.parentPhone}.`);
+  console.log("  In simulator mode no text is sent: the code is shown on the screen.");
   console.log("Simulator: /simulator (clock set to 3:00pm, kickoff at 3:15pm, first block 3:30pm)");
   await db.close();
 }

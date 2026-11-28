@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
+import { createOAuthState } from "@/lib/auth";
 import { authUrl } from "@/lib/intake/classroom";
 import * as repo from "@/lib/repo";
+import { currentFamily } from "@/lib/session";
 
 export async function GET(req: Request) {
-  const url = new URL(req.url);
-  const student = await repo.getStudent(Number(url.searchParams.get("student")));
-  const family = student && (await repo.getFamilyWithToken(student.familyId, url.searchParams.get("t")));
-  if (!student || !family) return NextResponse.json({ error: "not authorized" }, { status: 403 });
-  return NextResponse.redirect(authUrl(student.id, family.accessToken));
+  const family = await currentFamily();
+  if (!family) return NextResponse.redirect(`${process.env.APP_URL}/login`);
+  const student = await repo.getStudent(Number(new URL(req.url).searchParams.get("student")));
+  if (!student || student.familyId !== family.id) return NextResponse.json({ error: "not authorized" }, { status: 403 });
+  return NextResponse.redirect(authUrl(await createOAuthState(family.id, student.id)));
 }
