@@ -25,7 +25,17 @@ It can take a few minutes to start working.
 
 ## 3. Install and start the app
 
-In DigitalOcean, open the Droplet and click **Console** (a terminal in your browser). Paste these lines one at a time:
+In DigitalOcean, open the Droplet and click **Console** (a terminal in your browser).
+
+First, add 2 GB of swap (disk space used as spare memory). Building the app needs more than the 1 GB a $6 Droplet has; without swap the build hangs at "Creating an optimized production build". This is a one-time step, and the running app fits in 1 GB:
+
+```bash
+fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+echo '/swapfile none swap sw 0 0' >> /etc/fstab
+free -h    # the Swap line should show about 2.0Gi
+```
+
+Then paste these lines one at a time:
 
 ```bash
 curl -fsSL https://get.docker.com | sh
