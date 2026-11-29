@@ -55,6 +55,10 @@ Twilio Console → your number → Messaging configuration → "A message comes 
 
 Open `https://app.yourdomain.com/signup` and fill in the form. You'll get a 6-digit code by text to confirm your number, and your student gets a welcome text they must answer YES to before reminders start. Afterwards, log in at `https://app.yourdomain.com/login` with your number and a texted code. Make sure both numbers are on `SMS_ALLOWLIST`. Then follow "Run the test" in [docs/TESTING-WITH-A-REAL-PHONE.md](../../docs/TESTING-WITH-A-REAL-PHONE.md).
 
+## Google Classroom (optional)
+
+Run `bash google-setup.sh` in this folder. It creates the Google Cloud project, turns on the Classroom API, walks you through the two screens Google requires you to click, and saves the client ID and secret to `.env`. Details: [docs/GOOGLE-CLASSROOM-SETUP.md](../../docs/GOOGLE-CLASSROOM-SETUP.md).
+
 ## Daily backups
 
 ```bash

@@ -6,6 +6,19 @@ Setup takes about 20 minutes, once. You need a Google account of your own (any G
 
 > Many school districts block outside apps for student accounts. If yours does, skip to [Adding homework without Classroom](ADDING-HOMEWORK.md): the app is built to work well without it.
 
+## Shortcut on the Droplet
+
+On the Droplet, a script does steps 1 and 4 for you and guides you through 2 and 3 with direct links and the exact values to paste:
+
+```bash
+cd ~/duedatebuddy/deploy/droplet
+git pull
+bash google-setup.sh                 # app name defaults to HWDueBy
+APP_NAME="My App" bash google-setup.sh   # or pick another name
+```
+
+It signs you in to Google Cloud (you paste a code from your browser), creates the project, turns on the Classroom API, then asks for the client ID and secret, saves them to `.env` and restarts the app. Google offers no way to automate the consent screen or the OAuth client for personal apps, so those stay as clicks. Then continue at step 5 below.
+
 ## 1. Create a Google Cloud project (5 min)
 
 1. Go to [console.cloud.google.com](https://console.cloud.google.com) and sign in with **your own** Google account (not the student's school account).
