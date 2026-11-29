@@ -59,7 +59,55 @@ The first build takes 3–5 minutes. Open `https://app.yourdomain.com`. You shou
 
 ## 4. Connect Twilio
 
-Twilio Console → your number → Messaging configuration → "A message comes in": `https://app.yourdomain.com/api/twilio/inbound`, HTTP POST.
+These steps match the current Twilio Console (left menu: **Communications**, **Monitor**, **Billing**...) and work on a free **trial** account. If you can't find a page, type its name into the **Search** box at the top left.
+
+### 4a. Get a phone number
+
+1. Left menu → **Communications** → **Phone Numbers** → **Manage** → **Buy a number** (or search "buy a number").
+2. Country: United States. Tick **SMS** (and **MMS** if offered, so photos work). Pick a number → **Buy**. On a trial account it's paid from the free credit.
+3. It now appears under **Phone Numbers → Manage → Active numbers**. Only a number listed there is yours; a number that texted you from the home page's "Send an SMS" demo may be a shared one.
+
+### 4b. Copy the values into `.env`
+
+On the Console **Home** page, under your account name:
+
+| `.env` setting | Where in Twilio |
+| --- | --- |
+| `TWILIO_ACCOUNT_SID` | **Account SID** (starts with `AC`) |
+| `TWILIO_AUTH_TOKEN` | **Auth Token**: click the eye icon to reveal, or the copy icon |
+| `TWILIO_FROM_NUMBER` | the number from 4a, as `+1XXXXXXXXXX` (no spaces or dashes) |
+
+Then restart: `docker compose up -d`.
+
+### 4c. Send replies to the app
+
+1. **Phone Numbers → Manage → Active numbers** → click your number.
+2. Open the **Configure** tab, scroll to **Messaging Configuration**.
+3. **A message comes in**: Webhook, URL `https://app.yourdomain.com/api/twilio/inbound` (your `APP_URL` + `/api/twilio/inbound`), HTTP **POST**.
+4. **Save configuration** at the bottom.
+
+### 4d. Trial account only: verify each phone
+
+A trial account can only text numbers you've verified, and every text starts with "Sent from your Twilio trial account".
+
+1. **Phone Numbers → Manage → Verified Caller IDs → Add a new Caller ID**.
+2. Enter the phone in `+1` format, choose **Text you**, and type in the code it receives.
+3. Repeat for your own phone (it gets the login code) and each child's phone (they read you the code).
+
+Put the same numbers on `SMS_ALLOWLIST` in `.env`.
+
+### 4e. If texts don't arrive
+
+**Monitor → Logs → Messaging** shows every message and its status.
+
+| Error | Meaning | Fix |
+| --- | --- | --- |
+| 21608 | Trial account, number not verified | Add it in 4d |
+| 30032 / 30034 | US carriers block unregistered numbers | Register the number: toll-free verification (**Messaging → Regulatory Compliance**) or A2P 10DLC "Sole Proprietor". Takes a few days; upgrading from trial is required |
+| 11200 (on replies) | Twilio couldn't reach the webhook | Check 4c's URL matches `APP_URL` exactly and the site opens in a browser |
+| Nothing in the log | The app didn't send it | `docker compose logs app`; `[allowlist] blocked` means the number isn't on `SMS_ALLOWLIST` |
+
+When you're ready to text without the trial prefix or limits: **Billing → Upgrade**, then register the number (30032 row above).
 
 ## 5. Sign up your family
 
