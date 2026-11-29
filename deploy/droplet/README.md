@@ -63,9 +63,9 @@ These steps match the current Twilio Console (left menu: **Communications**, **M
 
 ### 4a. Get a phone number
 
-1. Left menu → **Communications** → **Phone Numbers** → **Manage** → **Buy a number** (or search "buy a number").
+1. Left menu → **Communications** → **Numbers & senders** → **Buy a number** (or search "buy a number").
 2. Country: United States. Tick **SMS** (and **MMS** if offered, so photos work). Pick a number → **Buy**. On a trial account it's paid from the free credit.
-3. It now appears under **Phone Numbers → Manage → Active numbers**. Only a number listed there is yours; a number that texted you from the home page's "Send an SMS" demo may be a shared one.
+3. It now appears under **Numbers & senders → Active numbers**. Only a number listed there is yours; a number that texted you from the home page's "Send an SMS" demo may be a shared one.
 
 ### 4b. Copy the values into `.env`
 
@@ -81,7 +81,7 @@ Then restart: `docker compose up -d`.
 
 ### 4c. Send replies to the app
 
-1. **Phone Numbers → Manage → Active numbers** → click your number.
+1. **Numbers & senders → Active numbers** → click your number.
 2. Open the **Configure** tab, scroll to **Messaging Configuration**.
 3. **A message comes in**: Webhook, URL `https://app.yourdomain.com/api/twilio/inbound` (your `APP_URL` + `/api/twilio/inbound`), HTTP **POST**.
 4. **Save configuration** at the bottom.
@@ -90,7 +90,7 @@ Then restart: `docker compose up -d`.
 
 A trial account can only text numbers you've verified, and every text starts with "Sent from your Twilio trial account".
 
-1. **Phone Numbers → Manage → Verified Caller IDs → Add a new Caller ID**.
+1. **Numbers & senders → Verified Caller IDs → Add a new Caller ID**.
 2. Enter the phone in `+1` format, choose **Text you**, and type in the code it receives.
 3. Repeat for your own phone (it gets the login code) and each child's phone (they read you the code).
 
