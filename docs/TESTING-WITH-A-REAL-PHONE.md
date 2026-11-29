@@ -12,8 +12,8 @@ Cost: about $20/month on Render, plus a few dollars of Twilio and Claude usage.
 
 ## 2. Get a texting number from Twilio (15 min, then approval wait)
 
-1. Sign up at twilio.com. A free trial works for a first test (verify each phone under **Numbers & senders → Verified Caller IDs**; texts carry a "Sent from your Twilio trial account" prefix). Upgrade (add a card) to drop the prefix and the verified-numbers limit. Step-by-step for the current console: [deploy/droplet/README.md, step 4](../deploy/droplet/README.md#4-connect-twilio).
-2. Buy a phone number with SMS (left menu → **Communications → Numbers & senders → Buy a number**). A **toll-free** number is the quickest to get approved for US texting.
+1. Sign up at twilio.com. A free trial works for a first test (verify each phone under [Verified Caller IDs](https://console.twilio.com/us1/develop/phone-numbers/manage/verified); texts carry a "Sent from your Twilio trial account" prefix). Upgrade (add a card) to drop the prefix and the verified-numbers limit. Step-by-step for the current console: [deploy/droplet/README.md, step 4](../deploy/droplet/README.md#4-connect-twilio).
+2. Buy a phone number with SMS ([Buy a number](https://console.twilio.com/us1/develop/phone-numbers/manage/search)). A **toll-free** number is the quickest to get approved for US texting.
 3. Submit **toll-free verification** (Twilio Console → Messaging → Regulatory compliance). Describe the use: "Homework reminders to students and parents who opted in on our website. Reply STOP to opt out." Approval usually takes a few business days. Until it's approved, US carriers may block or filter messages.
    - Alternative: a local number with **A2P 10DLC** registration (a "Sole Proprietor" brand works for an individual). This also takes days.
 4. Note your **Account SID**, **Auth Token** and the **phone number** (in +1XXXXXXXXXX format).
@@ -37,7 +37,7 @@ Cost: about $20/month on Render, plus a few dollars of Twilio and Claude usage.
 
 ## 4. Connect Twilio to the app (2 min)
 
-Twilio Console → **Communications → Numbers & senders → Active numbers** → your number → **Configure** tab → **Messaging Configuration** → "A message comes in": Webhook, `https://<your APP_URL>/api/twilio/inbound`, HTTP POST → **Save configuration**.
+Twilio Console → [Active numbers](https://console.twilio.com/us1/develop/phone-numbers/manage/incoming) → your number → **Configure** tab → **Messaging Configuration** → "A message comes in": Webhook, `https://<your APP_URL>/api/twilio/inbound`, HTTP POST → **Save configuration**.
 
 This is how the student's replies reach the coach.
 
